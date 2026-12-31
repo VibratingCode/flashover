@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://xt7vujts08jv"
+path="res://.godot/imported/pressure.glsl-a9372c3e5b2d0fe1ab4131b99c8cdaba.res"
+
+[deps]
+
+source_file="res://sim/pressure.glsl"
+dest_files=["res://.godot/imported/pressure.glsl-a9372c3e5b2d0fe1ab4131b99c8cdaba.res"]
+
+[params]
+

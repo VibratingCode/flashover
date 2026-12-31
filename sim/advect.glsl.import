@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://c4sguvwb34oqs"
+path="res://.godot/imported/advect.glsl-e1ad611d6ec4a4ca5bcac4bb2ea57c64.res"
+
+[deps]
+
+source_file="res://sim/advect.glsl"
+dest_files=["res://.godot/imported/advect.glsl-e1ad611d6ec4a4ca5bcac4bb2ea57c64.res"]
+
+[params]
+

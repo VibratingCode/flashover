@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://c71brfq2sg66o"
+path="res://.godot/imported/react.glsl-dc93b424f36ccff9a5202bf2032ccbbd.res"
+
+[deps]
+
+source_file="res://sim/react.glsl"
+dest_files=["res://.godot/imported/react.glsl-dc93b424f36ccff9a5202bf2032ccbbd.res"]
+
+[params]
+

@@ -1,0 +1,10 @@
+const ivec3 N = ivec3(36, 28, 28);
+const vec3 HS = vec3(0.5, 0.25, 0.5);
+const float AMB = 20.0;
+layout(push_constant, std430) uniform PC {
+	float dt; float time; int ndep; int nfan;
+	vec2 wind; float seed; float pad;
+	vec4 sky;
+} pc;
+bool inside(ivec3 c) { return all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, N)); }
+float pick(vec3 v, int a) { return a == 0 ? v.x : (a == 1 ? v.y : v.z); }

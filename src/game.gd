@@ -1,0 +1,970 @@
+class_name Game
+extends Node3D
+## Runs a call from dispatch to debrief.
+
+const TANK := 1900.0
+var sim: FireSim
+var sfx: Sfx
+var player: Player
+var panel: Panel3
+var world: Node3D            # survives between calls
+var level: Node3D            # rebuilt for every call
+var house: House
+var street: Street
+var fx: Fx
+var hose: HoseLine
+var victims: Array = []
+var tanks: Array = []
+var rain: MultiMeshInstance3D
+var env: Environment
+
+var vr := false
+var smooth_turn := false
+var quick := false             # accessibility: swap tools on the stick, use things by looking
+var quick_hand := 1
+var quality := 2              # PC: 0 handheld, 1 balanced, 2 high
+var full := true              # PC: fill the screen
+var big_text := false         # PC: larger gauges and captions, for small screens
+var show_fps := false
+var look := 1.0               # stick look speed
+var pad := false              # a gamepad was used last
+var pad_id := 0
+var _fps: Label
+var volume := 0.5             # 0, 0.25, 0.5, 0.75 or 1
+var free_walk := false
+var auto := false             # test driver has the controls
+var mission := {}
+var _speed_t := 0.0
+var _speed_n := 0
+var _fast := 0
+var perf := false             # prints frame timings and plays itself, for tests on the headset
+var _hush := false
+var _behind := 0.0            # how long the open menu has been out of view
+var state := "boot"           # boot, menu, brief, play, paused, done
+var clock := 0.0
+var water_left := TANK
+var hydrant_on := false
+var gas_on := false
+var fan_on := false
+var saved := 0
+var lost := 0
+var best := {}
+var _out := 0.0
+var _peak := 0
+var _burnt := 0
+var _tick := 0.0
+var _said := {}
+var _radio: Array = []
+var _cap_t := 0.0
+var _flame_prev := 0.0
+var _help_from := "menu"
+var _esc := false
+
+var hud: CanvasLayer
+var gauges: Gauges
+var cap_label: Label
+var prompt_label: Label
+var cross: Control
+var wrist_view: SubViewport
+var cap3: Label3D
+var prompt3: Label3D
+var _cap_pos := Vector3.ZERO
+
+
+func _ready() -> void:
+	randomize()
+	var args := Array(OS.get_cmdline_user_args())
+	if OS.is_debug_build() and FileAccess.file_exists("user://args.txt"): # headset tests: see README.md
+		args.append_array(Array(FileAccess.get_file_as_string("user://args.txt").strip_edges().split(" ", false)))
+	perf = "perf" in args
+	var ok := InputEventJoypadButton.new() # A chooses in menus
+	ok.button_index = JOY_BUTTON_A
+	ok.device = -1
+	if not InputMap.action_has_event("ui_accept", ok): InputMap.action_add_event("ui_accept", ok)
+	auto = "auto" in args
+	var xr := XRServer.find_interface("OpenXR")
+	if "fakevr" in args: vr = true # test run: headset code paths with scripted controllers
+	elif xr and xr.is_initialized() and not ("flat" in args):
+		vr = true
+		var vp := get_viewport()
+		vp.use_xr = true
+		vp.vrs_mode = Viewport.VRS_XR
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		Engine.physics_ticks_per_second = 72
+		xr.session_stopping.connect(func(): if state == "play": pause())
+		# silent whenever the headset is off or another app is in front
+		xr.session_focussed.connect(func(): _hush = false; Sfx.master(0.0 if perf else volume); _behind = 9.0)
+		xr.pose_recentered.connect(func(): _behind = 9.0)
+		xr.session_visible.connect(func(): _hush = true; Sfx.master(0.0))
+		_hush = true
+	else: Engine.physics_ticks_per_second = 120
+	if RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU: # handhelds and thin laptops
+		quality = 0
+		big_text = true
+	_load()
+	for x in args: if x.begins_with("q="): quality = int(x.substr(2))
+	Sfx.master(0.0 if _hush or perf else volume)
+	env = Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color.BLACK
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	env.glow_hdr_threshold = 0.82
+	env.glow_hdr_scale = 1.4
+	env.glow_intensity = 0.28
+	env.glow_bloom = 0.02
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	sim = FireSim.new()
+	add_child(sim)
+	Looks.setup(sim)
+	world = Node3D.new()
+	add_child(world)
+	sfx = Sfx.new()
+	add_child(sfx)
+	var sky := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 150
+	sm.height = 300
+	sky.mesh = sm
+	sky.material_override = Looks.make("sky")
+	world.add_child(sky)
+	player = Player.new()
+	add_child(player)
+	player.setup(self, vr)
+	player.fade = 1.0
+	player.message.connect(func(t, s): say(t, s, false))
+	player.died.connect(_down)
+	panel = Panel3.new()
+	add_child(panel)
+	panel.setup(vr, player.aim)
+	panel.picked.connect(_picked)
+	_make_hud()
+	if not vr: _apply_options()
+	_boot()
+
+
+func _boot() -> void:
+	await get_tree().process_frame
+	# the first call burns behind the menu
+	mission = Missions.all()[1]
+	await build(mission)
+	_to_menu()
+	if perf: _perf_run()
+
+
+# ------------------------------------------------------------------ display
+
+func _make_hud() -> void:
+	gauges = Gauges.new()
+	gauges.g = self
+	gauges.size = Vector2(330, 300)
+	if vr:
+		wrist_view = SubViewport.new()
+		wrist_view.size = Vector2i(330, 300)
+		wrist_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		add_child(wrist_view)
+		wrist_view.add_child(gauges)
+		var q := QuadMesh.new()
+		q.size = Vector2(0.121, 0.11)
+		var mi := MeshInstance3D.new()
+		mi.mesh = q
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_texture = wrist_view.get_texture()
+		mi.material_override = m
+		mi.layers = 2
+		player.hand[0].add_child(mi)
+		# back of the left forearm, facing up and towards the wearer
+		mi.transform = Transform3D(Basis.from_euler(Vector3(-0.95, 0.25, 0)), Vector3(-0.015, 0.045, 0.16))
+		cap3 = _label3(0.00105, 34)
+		prompt3 = _label3(0.0010, 32)
+		prompt3.modulate = Color(0.9, 0.94, 0.3)
+	else:
+		hud = CanvasLayer.new()
+		add_child(hud)
+		hud.add_child(gauges)
+		gauges.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+		gauges.offset_left = 26
+		gauges.offset_right = 356
+		gauges.offset_top = -326
+		gauges.offset_bottom = -26
+		cap_label = _label2(30, 0.07)
+		prompt_label = _label2(26, 0.62)
+		prompt_label.add_theme_color_override("font_color", Color(0.9, 0.94, 0.3))
+		cross = Control.new()
+		cross.set_anchors_preset(Control.PRESET_CENTER)
+		cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cross.draw.connect(func(): cross.draw_circle(Vector2.ZERO, 2.5, Color(1, 1, 1, 0.55)))
+		hud.add_child(cross)
+		hud.visible = false
+		var top := CanvasLayer.new()
+		top.layer = 9
+		add_child(top)
+		_fps = Label.new()
+		_fps.position = Vector2(14, 8)
+		_fps.add_theme_font_size_override("font_size", 22)
+		_fps.add_theme_constant_override("outline_size", 6)
+		_fps.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+		top.add_child(_fps)
+
+
+## PC picture and text settings.
+func _apply_options() -> void:
+	RenderingServer.global_shader_parameter_set("smoke_steps", [7.0, 12.0, 22.0][quality])
+	var vp := get_viewport()
+	vp.scaling_3d_scale = [0.75, 1.0, 1.0][quality]
+	vp.msaa_3d = [Viewport.MSAA_2X, Viewport.MSAA_2X, Viewport.MSAA_4X][quality]
+	RenderingServer.global_shader_parameter_set("fx_level", float(quality))
+	env.glow_enabled = quality > 0 # light bleeding off flames, lamps and beacons
+	if fx: fx.detail(quality)
+	if not auto:
+		var want := DisplayServer.WINDOW_MODE_FULLSCREEN if full else DisplayServer.WINDOW_MODE_WINDOWED
+		if (DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN) != full: DisplayServer.window_set_mode(want)
+	gauges.pivot_offset = Vector2(0, gauges.size.y)
+	gauges.scale = Vector2.ONE * (1.3 if big_text else 1.0)
+	cap_label.add_theme_font_size_override("font_size", 38 if big_text else 30)
+	prompt_label.add_theme_font_size_override("font_size", 34 if big_text else 26)
+	_fps.visible = show_fps
+
+
+func _options() -> void:
+	_save()
+	_apply_options()
+	panel.options(quality, full, big_text, look, show_fps)
+
+
+## Name of a control, for whichever device was used last.
+func key(keyboard: String, gamepad: String) -> String:
+	return gamepad if pad else keyboard
+
+
+func _label3(px: float, fs: int) -> Label3D:
+	var l := Label3D.new()
+	l.pixel_size = px
+	l.font_size = fs
+	l.outline_size = 10
+	l.outline_modulate = Color(0, 0, 0, 0.85)
+	l.no_depth_test = true
+	l.render_priority = 105
+	l.outline_render_priority = 104
+	l.width = 900
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.layers = 2
+	l.shaded = false
+	l.top_level = true
+	add_child(l)
+	return l
+
+
+func _label2(fs: int, y: float) -> Label:
+	var l := Label.new()
+	l.add_theme_font_size_override("font_size", fs)
+	l.add_theme_constant_override("outline_size", 8)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.anchor_left = 0.22
+	l.anchor_right = 0.78
+	l.anchor_top = y
+	l.anchor_bottom = y
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(l)
+	return l
+
+
+## A warning that can't wait: drops chatter and speaks now.
+func urgent(t: String, secs := 4.5) -> void:
+	_radio.clear()
+	_show_cap(t)
+	_cap_t = secs
+	sfx.play_ui("radio", -8.0)
+
+
+## Radio traffic (queued) or a quick note (shown at once).
+func say(t: String, secs := 4.5, radio := true) -> void:
+	t = t.left(1).to_upper() + t.substr(1)
+	if radio: _radio.append([t, secs])
+	else:
+		_show_cap(t)
+		_cap_t = secs
+
+
+func once(key: String, t: String, secs := 4.5, now := false) -> bool:
+	if _said.has(key): return false
+	_said[key] = true
+	if now: urgent(t, secs)
+	else: say(t, secs)
+	return true
+
+
+func _show_cap(t: String) -> void:
+	if vr: cap3.text = t
+	else: cap_label.text = t
+
+
+func _captions(dt: float) -> void:
+	_cap_t -= dt
+	if _cap_t <= 0.0:
+		if _radio.size() > 0 and state == "play":
+			var r: Array = _radio.pop_front()
+			_show_cap(r[0])
+			_cap_t = r[1]
+			sfx.play_ui("radio", -11.0)
+		else: _show_cap("")
+	var pr: String = player.prompt if state == "play" else ""
+	if vr:
+		prompt3.text = pr
+		var hd := player.head.global_transform
+		var f := -hd.basis.z
+		f.y = clampf(f.y, -0.5, 0.35)
+		var want := hd.origin + f.normalized() * 1.35 + Vector3(0, -0.34, 0)
+		_cap_pos = want if _cap_pos.distance_to(want) > 2.5 else _cap_pos.lerp(want, minf(1.0, dt * 5.0))
+		var bs := Basis.looking_at(_cap_pos - hd.origin, Vector3.UP)
+		cap3.global_transform = Transform3D(bs, _cap_pos)
+		prompt3.global_transform = Transform3D(bs, _cap_pos + Vector3(0, 0.13, 0))
+	else: prompt_label.text = pr
+
+
+func fire_word() -> String:
+	if sim.burn_cells > 260: return "fully involved"
+	if sim.burn_cells > 40: return "working"
+	if sim.burn_cells > 2: return "contained"
+	return "smouldering" if sim.hot_cells > 40 else "out"
+
+
+# ------------------------------------------------------------------ building a call
+
+func build(m: Dictionary) -> void:
+	state = "boot"
+	sim.running = false
+	player.active = false
+	player.carrying = null
+	for v in victims: if is_instance_valid(v): v.free()
+	victims.clear()
+	tanks.clear()
+	if level: level.free()
+	level = Node3D.new()
+	world.add_child(level)
+	await get_tree().process_frame
+	sim.sky = Color(0.03, 0.038, 0.06) if not m.rain else Color(0.022, 0.027, 0.04)
+	RenderingServer.global_shader_parameter_set("sky_light", Vector3(sim.sky.r, sim.sky.g, sim.sky.b))
+	sim.wind = Vector2(randf_range(-0.7, 0.7), randf_range(-0.3, 0.5))
+	house = House.new()
+	house.sim = sim
+	house.sfx = sfx
+	level.add_child(house)
+	house.build(m.plan, m.seed)
+	house.set_power(true)
+	await get_tree().process_frame
+	street = Street.new()
+	level.add_child(street)
+	street.build(m.wet, m.seed + 1, house.size * 0.5)
+	fx = Fx.new()
+	level.add_child(fx)
+	fx.setup(sim)
+	if not vr: fx.detail(quality)
+	hose = HoseLine.new()
+	hose.world = get_world_3d()
+	level.add_child(hose)
+	hose.setup(Vector3(street.pump_pos.x + 0.35, 0.55, street.pump_pos.z + 0.1))
+	player.hose = hose
+	if m.rain: _make_rain()
+	if m.locked:
+		for d in house.doors:
+			if d.kind == "exterior": d.locked = true
+	for i in m.open:
+		var d: Door = house.doors[i]
+		d.open = 1.0
+		d.target = 1.0
+		d._apply(true)
+	if m.has("sealed"):
+		var idx := -1
+		for i in house.rooms.size(): if house.rooms[i].name == m.sealed: idx = i
+		for w in house.windows: if house.room_at(w.inside_point()) == idx: w.limit = 1e9
+	for t in m.get("tanks", []):
+		var k := PropaneTank.new()
+		level.add_child(k)
+		k.setup(sim, sfx, house.origin + Vector3(t[0], 0.03, t[1]))
+		k.burst.connect(_burst)
+		tanks.append(k)
+	for p in m.people:
+		var v := Victim.new()
+		level.add_child(v)
+		v.setup(sim, sfx, house.room_point(p[1], p[2], p[3], 0.02), p[4], p[5], m.seed + victims.size() * 7 + 2)
+		v.label = p[0]
+		v.room = p[1]
+		v.state_changed.connect(_victim_changed)
+		victims.append(v)
+	clock = 0.0
+	water_left = TANK
+	hydrant_on = false
+	fan_on = false
+	gas_on = m.get("gas", false)
+	saved = 0
+	lost = 0
+	_out = 0.0
+	_peak = 0
+	_burnt = 0
+	_used = 0.0
+	_said.clear()
+	_radio.clear()
+	_flame_prev = 0.0
+	player.spawn(Vector3(1.7, 0.05, 12.2), 0.12)
+	await get_tree().process_frame
+	# let the fire grow before anyone arrives
+	sim.growth = 1.0
+	var at: Vector3 = house.origin + Vector3(m.fire[0], m.fire[1], m.fire[2])
+	var steps := int(m.burn * 24)
+	var done := 0
+	var per := 5
+	house.hold_ceiling = true
+	while done < steps:
+		if done < 96: sim.deposit(at, per * FireSim.DT, 0.8, 0.0, 0.0, 300.0)
+		if gas_on: _feed(per * FireSim.DT)
+		sim.advance(per)
+		done += per
+		await get_tree().process_frame
+	sim.growth = m.growth
+	house.hold_ceiling = false
+	_peak = sim.hot_cells
+
+
+func _make_rain() -> void:
+	rain = MultiMeshInstance3D.new()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	var q := QuadMesh.new()
+	q.size = Vector2(1, 1)
+	mm.mesh = q
+	mm.instance_count = 900
+	for i in 900:
+		mm.set_instance_transform(i, Transform3D())
+		mm.set_instance_custom_data(i, Color(randf(), randf(), randf(), 1))
+	rain.multimesh = mm
+	var mt := ShaderMaterial.new()
+	mt.shader = load("res://shaders/rain.gdshader")
+	mt.set_shader_parameter("box", Vector4(house.origin.x - 0.4, house.origin.z - 0.4, house.origin.x + house.size.x + 0.4, house.origin.z + house.size.y + 0.4))
+	mt.set_shader_parameter("roof_y", house.floors * House.FH + 0.8)
+	rain.material_override = mt
+	rain.custom_aabb = AABB(Vector3(-60, -5, -60), Vector3(120, 40, 120))
+	rain.layers = 2
+	level.add_child(rain)
+
+
+func _feed(secs: float) -> void:
+	var p: Vector3 = house.origin + Vector3(mission.fire[0], 0.95, mission.fire[2])
+	sim.deposit(p, secs, 0.7, 0.0, 0.0, 420.0, 0.16)
+
+
+# ------------------------------------------------------------------ flow
+
+func _picked(id: String) -> void:
+	sfx.play_ui("click", -8.0)
+	if id.begins_with("m") and id.substr(1).is_valid_int(): start(int(id.substr(1)))
+	match id:
+		"menu":
+			if state in ["paused", "done"]: _drop_level()
+			_to_menu()
+		"help":
+			_help_from = state
+			panel.help(quick, pad)
+		"back":
+			if _help_from == "paused": panel.pause(volume)
+			else: _to_menu()
+		"turn":
+			smooth_turn = not smooth_turn
+			_access()
+		"quick":
+			quick = not quick
+			_access()
+		"qhand":
+			quick_hand = 1 - quick_hand
+			if quick and state == "paused": player.quick_swap(1 - quick_hand)
+			_access()
+		"access":
+			_help_from = state
+			_access()
+		"opts":
+			_help_from = state
+			_options()
+		"o_quality":
+			quality = (quality + 1) % 3
+			_options()
+		"o_full":
+			full = not full
+			_options()
+		"o_text":
+			big_text = not big_text
+			_options()
+		"o_look":
+			look = {0.7: 1.0, 1.0: 1.4}.get(look, 0.7)
+			_options()
+		"o_fps":
+			show_fps = not show_fps
+			_options()
+		"vol":
+			volume = fmod(volume + 0.25, 1.25)
+			Sfx.master(volume)
+			_save()
+			if state == "paused": panel.pause(volume)
+			else: panel.menu(Missions.all(), best, volume)
+		"quit": get_tree().quit()
+		"go": _go()
+		"resume": _resume()
+		"end": finish("command")
+		"again": _start(mission)
+		"next":
+			var all := Missions.all()
+			var i := 0
+			for k in all.size(): if all[k].id == mission.id: i = k
+			start(mini(i + 1, all.size() - 1))
+
+
+func _access() -> void:
+	_save()
+	panel.access(quick, quick_hand, smooth_turn)
+
+
+func start(i: int) -> void:
+	var m: Dictionary = Missions.all()[i]
+	await _start(Missions.roll() if m.get("random", false) else m)
+
+
+func _start(m: Dictionary) -> void:
+	mission = m
+	state = "brief"
+	panel.brief(m, false)
+	await _fade(1.0, 0.35)
+	if vr: panel.place(player.head)
+	await build(m)
+	state = "brief"
+	if vr: panel.place(player.head)
+	panel.brief(m, true)
+
+
+func _go() -> void:
+	panel.hide_panel()
+	player.spawn(Vector3(1.7, 0.05, 12.2), 0.12)
+	state = "play"
+	player.active = true
+	sim.running = true
+	_mouse(true)
+	if hud: hud.visible = true
+	if wrist_view: wrist_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	say("Engine Four on scene. You have the attack line.", 4.0)
+	if victims.size() > 0: say("%s still inside. Search and rescue comes first." % ("One person" if victims.size() == 1 else "%s people" % ["No", "One", "Two", "Three"][victims.size()]), 4.5)
+	_fade(0.0, 1.2)
+
+
+func _to_menu() -> void:
+	state = "menu"
+	sim.running = false
+	player.active = false
+	_mouse(false)
+	if hud: hud.visible = false
+	sfx.silence()
+	panel.menu(Missions.all(), best, volume)
+	if vr: panel.place(player.head, 1.75, -0.55)
+	sim.running = true # the street scene stays alive behind the menu
+	_fade(0.0, 0.8)
+
+
+func _drop_level() -> void:
+	player.active = false
+	if player.carrying: player._lower()
+	player.spawn(Vector3(1.7, 0.05, 12.2), 0.12)
+
+
+func pause() -> void:
+	if state != "play": return
+	state = "paused"
+	sim.running = false
+	player.active = false
+	player.flow = 0.0
+	fx.set_water(Vector3(0, -20, 0), Vector3.DOWN, 0.0, 0.0)
+	sfx.silence()
+	_mouse(false)
+	if hud: hud.visible = false
+	panel.pause(volume)
+	if vr: panel.place(player.head, 1.3)
+
+
+func _resume() -> void:
+	panel.hide_panel()
+	if hud: hud.visible = true
+	state = "play"
+	sim.running = true
+	player.active = true
+	_mouse(true)
+
+
+func _mouse(cap: bool) -> void:
+	if not vr and not auto: Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if cap else (Input.MOUSE_MODE_HIDDEN if pad else Input.MOUSE_MODE_VISIBLE)
+
+
+func _fade(to: float, secs: float) -> void:
+	var tw := create_tween()
+	tw.tween_property(player, "fade", to, secs)
+	await tw.finished
+
+
+func _down(why: String) -> void:
+	if state != "play": return
+	if player.carrying: player._lower()
+	finish("down", why)
+
+
+func finish(how: String, why := "") -> void:
+	if not (state in ["play", "paused"]): return
+	state = "done"
+	player.active = false
+	player.flow = 0.0
+	fx.set_water(Vector3(0, -20, 0), Vector3.DOWN, 0.0, 0.0)
+	sfx.silence()
+	_mouse(false)
+	if hud: hud.visible = false
+	if wrist_view: wrist_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var n := victims.size()
+	var ppl := 0.0
+	for v in victims: if v.state == "safe": ppl += 0.75 + 0.25 * clampf(v.hp * 1.4, 0.0, 1.0)
+	var a := 50.0 * (ppl / n if n > 0 else 1.0)
+	var keep := clampf(1.0 - sim.damage / 0.45, 0.0, 1.0)
+	var b := 35.0 * keep
+	var c := 15.0 * clampf(2.0 - clock / float(mission.par), 0.0, 1.0)
+	if how != "clear": c = 0.0
+	if how == "down": b *= 0.4
+	var total := a + b + c
+	var ok := how == "clear" and saved == n
+	var text := ""
+	match how:
+		"down": text = why + " The rapid intervention team pulled you out."
+		"command": text = "You handed command to the second engine."
+		_: text = "Fire's out. " + ("Everyone is out and breathing." if saved == n and n > 0 else ("The building was clear." if n == 0 else "Not everyone made it."))
+	if total > float(best.get(mission.id, 0)):
+		best[mission.id] = total
+		_save()
+	sfx.play_ui("good" if ok else "low_air", -5.0)
+	await _fade(0.75, 0.8)
+	panel.results({head = "CALL COMPLETE" if ok else ("FIREFIGHTER DOWN" if how == "down" else "CALL CLOSED"), ok = ok, title = mission.name, score = total, text = text,
+		rows = [["People", "%d of %d rescued" % [saved, n], "+%d" % int(a)], ["Property", "%d%% saved" % int(keep * 100), "+%d" % int(b)], ["Time", "%d:%02d" % [int(clock) / 60, int(clock) % 60], "+%d" % int(c)], ["Water used", "%d litres" % int(_used), ""], ["Doors and glass", "%d broken" % _broken(), ""]],
+		buttons = [["Run it again", "again", not ok], ["Next call", "next", ok], ["Station", "menu", false]]})
+	if vr: panel.place(player.head)
+
+
+var _used := 0.0
+
+func _broken() -> int:
+	var n := 0
+	for d in house.doors: if d.broken: n += 1
+	for w in house.windows: if w.broken: n += 1
+	return n
+
+
+func _load() -> void:
+	var f := FileAccess.open("user://save.json", FileAccess.READ)
+	if f == null: return
+	var d = JSON.parse_string(f.get_as_text())
+	if d is Dictionary:
+		best = d.get("best", {})
+		smooth_turn = d.get("smooth", false)
+		quick = d.get("quick", false)
+		quality = clampi(int(d.get("quality", quality)), 0, 2)
+		full = d.get("full", true)
+		big_text = d.get("big_text", big_text)
+		show_fps = d.get("fps", false)
+		look = clampf(float(d.get("look", 1.0)), 0.7, 1.4)
+		quick_hand = clampi(int(d.get("quick_hand", 1)), 0, 1)
+		volume = clampf(float(d.get("volume", 0.5)), 0.0, 1.0)
+
+
+func _save() -> void:
+	if auto: return
+	var f := FileAccess.open("user://save.json", FileAccess.WRITE)
+	if f: f.store_string(JSON.stringify({best = best, smooth = smooth_turn, volume = volume, quick = quick, quick_hand = quick_hand, quality = quality, full = full, big_text = big_text, fps = show_fps, look = look}))
+
+
+# ------------------------------------------------------------------ events
+
+func on_rescued(v: Victim) -> void:
+	if v.hp > 0.0:
+		saved += 1
+		sfx.play_ui("good", -6.0)
+		var left := _inside()
+		say(("Medics have %s." % v.label) + (" %d still inside." % left if left > 0 else " That's everyone. Now put this fire out."), 4.5)
+	else: say("Medics have %s. We were too late." % v.label, 4.5)
+
+
+func _inside() -> int:
+	var n := 0
+	for v in victims: if v.state in ["down", "carried"] and v.hp > 0.0: n += 1
+	return n
+
+
+func _victim_changed(v: Victim) -> void:
+	if v.hp <= 0.0 and not _said.has(v):
+		_said[v] = true
+		lost += 1
+		if v.state != "dead_safe": say("We've lost contact with someone inside.", 4.0)
+
+
+func _burst(p: Vector3) -> void:
+	player.blast(p, 1.0)
+	urgent("Cylinder's gone! Report your condition.", 3.5)
+	for w in house.windows: if not w.broken and w.centre().distance_to(p) < 6.0: w.shatter()
+	for d in house.doors: if d.kind != "garage" and d.global_position.distance_to(p) < 4.0 and d.open < 0.1:
+		d.locked = false
+		d.broken = true
+		d.target = 1.0
+
+
+func use_water(l: float) -> void:
+	_used += l
+	if hydrant_on: return
+	water_left = maxf(0.0, water_left - l)
+	if water_left < TANK * 0.35: once("w35", "Tank's at a third. Somebody get that hydrant.")
+	if water_left <= 0.0: once("w0", "Tank's empty. You have no water until the hydrant is on.")
+
+
+func stations() -> Array:
+	var a := []
+	if not hydrant_on: a.append({id = "hydrant", text = "Open the hydrant", pos = street.hydrant_pos + Vector3(0, 0.75, 0), secs = 3.0})
+	if player.air < 0.97: a.append({id = "air", text = "Change air bottle", pos = street.tool_pos, secs = 2.5})
+	if gas_on: a.append({id = "gas", text = "Shut the gas valve", pos = house.gas_valve(), secs = 1.6})
+	a.append({id = "fan", text = "Stop the fan" if fan_on else "Start the fan", pos = _fan_pos() + Vector3(0, 0.75, 0), secs = 1.2})
+	return a
+
+
+func _fan_pos() -> Vector3:
+	var d: Door = house.doors[0]
+	return Vector3(d.global_position.x + 1.25, 0.0, d.global_position.z + 2.15)
+
+
+func station_done(id: String) -> void:
+	match id:
+		"hydrant":
+			hydrant_on = true
+			sfx.play_at("valve", street.hydrant_pos + Vector3.UP, 4.0)
+			_supply_line()
+			say("Hydrant's on. You have all the water you want.", 3.5)
+		"air":
+			player.air = 1.0
+			sfx.play_at("click", street.tool_pos, 4.0)
+			say("Fresh bottle. About seven minutes of air.", 3.0)
+		"gas":
+			gas_on = false
+			sfx.play_at("valve", house.gas_valve(), 2.0)
+			say("Gas is off. The kitchen will go down now if you hit it.", 4.0)
+		"fan":
+			fan_on = not fan_on
+			sfx.play_at("click", _fan_pos(), 4.0)
+			sim.fans.clear()
+			if fan_on:
+				var d: Door = house.doors[0]
+				sim.fans.append([Vector3(d.global_position.x, 0.9, d.global_position.z + 1.0), Vector3(0, 0, -1), 0.9, 7.0])
+				if sim.burn_cells > 40: once("fan", "That fan is feeding the fire. Knock it down before you push air.")
+
+
+func _supply_line() -> void:
+	var b := MeshBatch.new()
+	b.ext = 1.0
+	b.use(Color(0.55, 0.42, 0.08), 6, 0.8)
+	var a := street.hydrant_pos + Vector3(-0.25, 0.5, 0.15)
+	var z := street.truck_xf * Vector3(-4.3, 0.55, 0.0) if street.truck_xf.origin.x > a.x else Vector3(1.25, 0.55, street.truck_xf.origin.z)
+	var pts := [a, a + Vector3(-0.5, -0.25, 0.4), Vector3(a.x - 1.1, 0.07, a.z + 1.0), Vector3(lerpf(a.x, z.x, 0.45), 0.07, z.z - 0.35), Vector3(z.x + 1.2, 0.07, z.z + 0.15), z + Vector3(0.35, -0.2, 0), z]
+	var prev: Vector3 = pts[0]
+	for i in pts.size() - 1:
+		for k in range(1, 9):
+			var q: Vector3 = pts[i].cubic_interpolate(pts[i + 1], pts[maxi(i - 1, 0)], pts[mini(i + 2, pts.size() - 1)], k / 8.0)
+			q.y = maxf(q.y, 0.06)
+			b.tube(prev, q, 0.055, 0.055, 10, false)
+			prev = q
+	level.add_child(b.instance(Looks.surf))
+
+
+# ------------------------------------------------------------------ every frame
+
+func _process(dt: float) -> void:
+	_captions(dt)
+	if panel == null or house == null or street == null or fx == null: return
+	if vr:
+		var mb: bool = player.ctl[0].is_button_pressed("menu_button")
+		if mb and not _esc:
+			if state == "play": pause()
+			elif state == "paused": _resume()
+		_esc = mb
+		if panel.shown:
+			var to := (panel.global_position - player.head.global_position) * Vector3(1, 0, 1)
+			var seen := to.normalized().dot((-player.head.global_basis.z * Vector3(1, 0, 1)).normalized()) > 0.35 and to.length() < 3.0
+			_behind = _behind + dt if not seen or _behind > 5.0 else 0.0
+			if _behind > 1.5:
+				_behind = 0.0
+				if state == "menu": player.spawn(Vector3(1.7, 0.05, 12.2), 0.12)
+				panel.place(player.head, 1.75, -0.55 if state == "menu" else 0.0)
+	if not vr:
+		gauges.queue_redraw()
+		if show_fps: _fps.text = "%d fps" % Engine.get_frames_per_second()
+	if not vr and quality == 0: _hold_speed(dt)
+	if state == "play": _play(dt)
+	if state in ["play", "menu"]: _sound(dt)
+
+
+## Handheld: trade a little sharpness for a steady frame rate, in small steps and never while loading.
+func _hold_speed(dt: float) -> void:
+	if state != "play" or dt > 0.25:
+		_speed_t = 0.0
+		_speed_n = 0
+		return
+	_speed_t += dt
+	_speed_n += 1
+	if _speed_t < 1.5: return
+	var fps := _speed_n / _speed_t
+	_speed_t = 0.0
+	_speed_n = 0
+	var vp := get_viewport()
+	var was := vp.scaling_3d_scale
+	_fast = _fast + 1 if fps > 78.0 else 0
+	if fps < 52.0: vp.scaling_3d_scale = maxf(0.5, was - 0.1)
+	elif _fast >= 5 and was < 0.75:
+		vp.scaling_3d_scale = minf(0.75, was + 0.05)
+		_fast = 0
+
+
+## Follow whichever device is in use, so prompts and menus match it.
+func _input(e: InputEvent) -> void:
+	if vr or panel == null: return
+	var now := pad
+	if e is InputEventJoypadButton or e is InputEventJoypadMotion and absf(e.axis_value) > 0.4:
+		now = true
+		pad_id = e.device
+	elif e is InputEventKey or e is InputEventMouseButton or e is InputEventMouseMotion and e.relative.length() > 3.0: now = false
+	if now != pad:
+		pad = now
+		panel.pad = pad
+		if state != "play": _mouse(false)
+	if pad and panel.shown and panel.needs_focus():
+		panel.focus_first()
+		get_viewport().set_input_as_handled() # the first press only wakes the menu up
+
+
+func _unhandled_input(e: InputEvent) -> void:
+	if vr: return
+	if e is InputEventJoypadButton and e.pressed:
+		if e.button_index == JOY_BUTTON_START:
+			if state == "play": pause()
+			elif state == "paused": _resume()
+		elif e.button_index == JOY_BUTTON_B and panel.shown and panel.back_id != "": _picked(panel.back_id)
+	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_F11:
+		full = not full
+		_save()
+		_apply_options()
+	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_ESCAPE:
+		if state == "play": pause()
+		elif state == "paused": _resume()
+
+
+func _notification(w: int) -> void:
+	if w == NOTIFICATION_APPLICATION_FOCUS_OUT and state == "play" and not vr and not auto: pause()
+
+
+func _play(dt: float) -> void:
+	clock += dt
+	if gas_on and sim.running: _feed(dt)
+	_tick += dt
+	if _tick < 0.25: return
+	var step := _tick
+	_tick = 0.0
+	if vr: gauges.queue_redraw()
+	_peak = maxi(_peak, sim.hot_cells)
+	_burnt = maxi(_burnt, sim.burn_cells)
+	# explosions of gas flame are felt
+	if sim.flame_total > 45.0 and _flame_prev < 18.0:
+		var c: Vector3 = sim.clusters[0][0] if sim.clusters.size() > 0 else house.origin + Vector3(7, 1, 5)
+		sfx.play_at("boom", c, 0.0)
+		player.blast(c, 0.35)
+		once("bd", "Backdraft! Get low and get water on it.", 3.5, true)
+	_flame_prev = sim.flame_total
+	_coach()
+	var out := sim.burn_cells <= 2 and sim.hot_cells < maxi(30, _peak / 14) and not gas_on
+	_out = _out + step if out else 0.0
+	if out and _out > 1.0 and _inside() > 0: once("fo", "Fire's out. Finish the search.")
+	if _out > 4.0 and _inside() == 0: finish("clear")
+
+
+func _coach() -> void:
+	var p := player
+	if clock > 9.0 and p.nozzle_owner < 0 and not p.slung and not p.inside and vr: once("noz", "Your line is on the ground by the pump panel. " + ("Flick the right stick up to take it." if quick else "Squeeze the grip to pick it up."), 5.0)
+	if p.inside: once("in", "Command, interior crew making entry." if mission.id != "supper" else "You're in. Stay low and keep a wall in reach.", 3.5)
+	if p.air < 0.5: once("a50", "You're at half your air. Start thinking about the way out.")
+	if p.air < 0.25: once("a25", "Low air. Leave now and change bottles at the engine.", 4.5, true)
+	if p.here.t > 300.0 and p.here.burn < 0.05: once("ht", "It's flashing over in there. Get down and cool the ceiling.", 4.0, true)
+	if p.heat > 0.75: once("hh", "You're cooking. Back out or get water above you.", 3.5, true)
+	if sim.hot_cells > 900 and clock > 20.0: once("big", "Fire's running the building. Keep your exit behind you.")
+	if sim.burn_cells < 15 and _burnt > 60 and _used > 60.0: once("kd", "Good knock. Wet down the hot spots before it comes back.")
+	for d in house.doors:
+		if d.open < 0.05 and d.kind != "garage" and not _said.has(d) and p.global_position.distance_to(d.global_position) < 2.4:
+			var n := Vector3(1, 0, 0) if d.axis == 0 else Vector3(0, 0, 1)
+			var side := signf((p.global_position - d.global_position).dot(n))
+			var s: Dictionary = sim.sample(d.centre() - n * side * 0.8 + Vector3(0, 0.4, 0))
+			if s.g > 0.16 and s.o < 0.4 and s.t > 200.0:
+				_said[d] = true
+				urgent("Smoke's being sucked back under that door. It wants air. Stand to the side.", 5.0)
+			elif s.t > 260.0:
+				_said[d] = true
+				urgent("That door's hot. There's fire right behind it.", 3.5)
+
+
+func _sound(dt: float) -> void:
+	var p := player
+	sfx.fires(sim.clusters, dt * 4.0)
+	var vis := state == "play"
+	sfx.level("water", p.flow * 0.55 if vis else 0.0, dt)
+	sfx.level("steam", clampf(p.here.w * 0.8, 0.0, 0.6) + fx.hiss * 0.3 if vis else 0.0, dt)
+	sfx.level("breath", (0.22 + 0.35 * clampf(p.heat, 0, 1)) if vis and (p.inside or p.here.s > 0.05) else 0.0, dt)
+	sfx.level("low_air", 0.2 if vis and p.air < 0.25 else 0.0, dt)
+	sfx.level("rain", (0.12 if p.inside else 0.4) if mission.get("rain", false) else 0.0, dt)
+	sfx.level("siren", clampf(1.0 - clock / 4.0, 0.0, 1.0) * 0.10 if vis else 0.0, dt)
+	sfx.loops["engine"].global_position = street.truck_xf.origin + Vector3(1, 1, 0)
+	sfx.level("engine", 0.5, dt)
+	var hall: Vector3 = house.room_point("hall", 0.4, 0.5, 2.3)
+	sfx.loops["alarm"].global_position = hall
+	sfx.level("alarm", 0.16 if sim.sample(hall).t < 150.0 else 0.0, dt)
+
+
+## Headset benchmark: visits the menu, then the worst spots of two calls.
+func _perf_run() -> void:
+	var v := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(v, true)
+	var v2 := get_viewport()
+	var stops := [[-1, "menu", ""], [1, "street", ""], [1, "living", "living"], [1, "hall", "hall"], [4, "rain", ""], [4, "kitchen", "kitchen"], [4, "landing", "landing"]]
+	var cur := -1
+	var t0 := Time.get_ticks_msec()
+	for s in stops:
+		if s[0] >= 0 and s[0] != cur:
+			cur = s[0]
+			t0 = Time.get_ticks_msec()
+			await start(cur)
+			print("PERF load %s ms %d" % [mission.name, Time.get_ticks_msec() - t0])
+			_go()
+		if s[2] != "": player.global_position = house.room_point(s[2], 0.5, 0.5, 0.1)
+		player.auto_fire = s[2] != ""
+		for k in 5:
+			var n := 0
+			var worst := 0
+			var cpu := 0.0
+			var gpu := 0.0
+			var a := Time.get_ticks_usec()
+			var last := a
+			while Time.get_ticks_usec() - a < 1000000:
+				await get_tree().process_frame
+				var now := Time.get_ticks_usec()
+				worst = maxi(worst, now - last)
+				last = now
+				n += 1
+				player.hp = 1.0
+				cpu += RenderingServer.viewport_get_measured_render_time_cpu(v)
+				gpu += RenderingServer.viewport_get_measured_render_time_gpu(v)
+			print("PERF %s fps %d worst %.1f cpu %.2f gpu %.2f script %.2f phys %.2f scale %.2f draws %d burn %d state %s" % [s[1], n, worst / 1000.0, cpu / n, gpu / n, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, v2.scaling_3d_scale, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), sim.burn_cells, state])
+	print("PERF done")
+	if not vr: get_tree().quit()

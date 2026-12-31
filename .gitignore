@@ -1,0 +1,10 @@
+.godot/
+build/
+android/
+addons/
+play/
+__pycache__/
+*.apk
+*.exe
+*.zip
+*.keystore

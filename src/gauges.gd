@@ -1,0 +1,44 @@
+class_name Gauges
+extends Control
+## Wrist display in the headset, corner display on a monitor. Drawn from the same state.
+
+var g: Node
+var _f: Font
+
+
+func _ready() -> void:
+	_f = ThemeDB.fallback_font
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func _bar(y: float, name: String, v: float, col: Color, note: String) -> void:
+	var w := size.x
+	draw_string(_f, Vector2(16, y), name, HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.62, 0.67, 0.7))
+	draw_string(_f, Vector2(0, y), note, HORIZONTAL_ALIGNMENT_RIGHT, w - 16, 21, Color(0.95, 0.96, 0.95))
+	var n := 20
+	var bw := (w - 32.0) / n
+	for i in n:
+		var on := float(i) + 0.5 < v * n
+		draw_rect(Rect2(16 + i * bw, y + 8, bw - 3, 12), col if on else Color(0.14, 0.16, 0.18))
+
+
+func _draw() -> void:
+	if g == null or g.player == null: return
+	var p: Player = g.player
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.025, 0.03, 0.035, 0.94))
+	draw_rect(Rect2(0, 0, size.x, 4), Color(0.86, 0.9, 0.15))
+	var t := int(g.clock)
+	draw_string(_f, Vector2(16, 34), "FLASHOVER", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.86, 0.9, 0.15))
+	draw_string(_f, Vector2(0, 34), "%d:%02d" % [t / 60, t % 60], HORIZONTAL_ALIGNMENT_RIGHT, size.x - 16, 24, Color.WHITE)
+	var blink := fmod(Time.get_ticks_msec() * 0.001, 0.7) < 0.4
+	var amber := Color(1.0, 0.66, 0.1)
+	var red := Color(1.0, 0.2, 0.12) if blink else Color(0.45, 0.08, 0.05)
+	_bar(66, "AIR", p.air, red if p.air < 0.25 else (amber if p.air < 0.5 else Color(0.25, 0.75, 1.0)), "%d bar" % int(p.air * 300))
+	_bar(112, "HEAT", minf(p.heat, 1.0), red if p.heat > 0.8 else (amber if p.heat > 0.45 else Color(0.35, 0.85, 0.45)), "%d °C" % int(p.here.t))
+	var wv: float = 1.0 if g.hydrant_on else g.water_left / g.TANK
+	_bar(158, "WATER", wv, Color(0.25, 0.75, 1.0) if wv > 0.25 else red, "hydrant" if g.hydrant_on else "%d L" % int(g.water_left))
+	_bar(204, "BODY", p.hp, Color(0.35, 0.85, 0.45) if p.hp > 0.5 else red, "%d%%" % int(p.hp * 100))
+	draw_string(_f, Vector2(16, 256), "RESCUED", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.62, 0.67, 0.7))
+	draw_string(_f, Vector2(0, 256), "%d of %d" % [g.saved, g.victims.size()], HORIZONTAL_ALIGNMENT_RIGHT, size.x - 16, 22, Color.WHITE)
+	draw_string(_f, Vector2(16, 284), "FIRE", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.62, 0.67, 0.7))
+	draw_string(_f, Vector2(0, 284), g.fire_word(), HORIZONTAL_ALIGNMENT_RIGHT, size.x - 16, 22, Color.WHITE)

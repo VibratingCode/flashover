@@ -1,0 +1,75 @@
+class_name Victim
+extends Node3D
+## Someone who needs carrying out. Smoke and heat wear them down; the mat outside saves them.
+
+signal state_changed(v)
+var sim: FireSim
+var sfx: Sfx
+var label := "Occupant"
+var child := false
+var room := ""
+var fig: Figure
+var hp := 1.0
+var state := "down" # down, carried, safe, dead_safe
+var found := false
+var _t := 0.0
+var _cough := randf_range(1.0, 4.0)
+
+
+func setup(s: FireSim, sound: Sfx, p: Vector3, yaw: float, kid: bool, sd: int) -> void:
+	sim = s
+	sfx = sound
+	child = kid
+	fig = Figure.make("civ", sd, kid)
+	fig.mat.set_shader_parameter("ext_k", 0.0)
+	fig.mat.set_shader_parameter("body_temp", 41.0)
+	add_child(fig)
+	position = p
+	rotation.y = yaw
+	fig.set_pose("lie")
+
+
+func chest() -> Vector3:
+	return global_position + Vector3(0, 0.25, 0)
+
+
+func pick_up(holder: Node3D) -> void:
+	state = "carried"
+	found = true
+	reparent(holder, false)
+	hang(holder.global_position, 0.0, 1.6)
+	fig.set_pose("carried")
+	state_changed.emit(self)
+
+
+## Over the left shoulder: chest down the back, legs in front.
+func hang(feet: Vector3, yaw: float, eye: float) -> void:
+	var b := Basis(Vector3.UP, yaw)
+	global_transform = Transform3D(b * Basis(Vector3.UP, 0.12), feet + b * Vector3(-0.33, maxf(eye - 0.33, 0.45), 0.10))
+
+
+func put_down(world: Node3D, p: Vector3, yaw: float, safe: bool) -> void:
+	reparent(world, false)
+	transform = Transform3D(Basis(Vector3.UP, yaw), p)
+	state = ("safe" if hp > 0.0 else "dead_safe") if safe else "down"
+	fig.set_pose("sit" if safe and hp > 0.35 else "lie")
+	fig.mat.set_shader_parameter("ext_k", 1.0 if safe else 0.0)
+	state_changed.emit(self)
+
+
+func _process(dt: float) -> void:
+	if state in ["safe", "dead_safe"]: return
+	_t += dt
+	if hp > 0.0:
+		_cough -= dt
+		if _cough < 0.0:
+			_cough = randf_range(3.5, 8.0) + (1.0 - hp) * 5.0
+			sfx.play_at("cough_child" if child else "cough", global_position + Vector3(0, 0.3, 0), 3.0)
+	if _t < 0.5: return
+	var s := sim.sample(global_position + Vector3(0, 0.2 if state == "down" else 0.1, 0))
+	if state == "carried": fig.mat.set_shader_parameter("ext_k", 0.0 if absf(global_position.x) < 7.1 and absf(global_position.z) < 5.1 else 1.0)
+	if hp > 0.0 and sim.running:
+		var hurt: float = clampf(s.s - 0.12, 0.0, 1.5) * 0.0042 + clampf((s.t - 75.0) / 300.0, 0.0, 2.0) * 0.05 + clampf(0.45 - s.o, 0.0, 0.45) * 0.006
+		hp = maxf(0.0, hp - hurt * _t)
+		if hp <= 0.0: state_changed.emit(self)
+	_t = 0.0
