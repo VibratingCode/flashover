@@ -47,6 +47,7 @@ var limit := 0.0         ## a hard clock on the call, in seconds; 0 is none
 var collapse := 0.0      ## seconds left to get out once the building is lost; 0 until then
 var collapse_secs := 30.0
 var _occl_t := 0.0
+var _traffic: Control
 var involved := 0.0      ## 0 to 1, how far gone the structure is
 var water_left := TANK
 var tank_size := TANK
@@ -173,10 +174,10 @@ func _boot() -> void:
 func _make_hud() -> void:
 	gauges = Gauges.new()
 	gauges.g = self
-	gauges.size = Vector2(330, 352)
+	gauges.size = Vector2(340, 356)
 	if vr:
 		wrist_view = SubViewport.new()
-		wrist_view.size = Vector2i(330, 352)
+		wrist_view.size = Vector2i(340, 356)
 		wrist_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		add_child(wrist_view)
 		wrist_view.add_child(gauges)
@@ -201,10 +202,18 @@ func _make_hud() -> void:
 		hud.add_child(gauges)
 		gauges.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 		gauges.offset_left = 26
-		gauges.offset_right = 356
-		gauges.offset_top = -326
+		gauges.offset_right = 366
+		gauges.offset_top = -382
 		gauges.offset_bottom = -26
+		# radio traffic gets a set behind it, so a message reads as a message
+		var traffic := Control.new()
+		traffic.set_anchors_preset(Control.PRESET_FULL_RECT)
+		traffic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		traffic.draw.connect(_draw_traffic.bind(traffic))
+		hud.add_child(traffic)
+		_traffic = traffic
 		cap_label = _label2(30, 0.07)
+		cap_label.add_theme_constant_override("outline_size", 4)
 		prompt_label = _label2(26, 0.62)
 		prompt_label.add_theme_color_override("font_color", Color(0.9, 0.94, 0.3))
 		cross = Control.new()
@@ -215,6 +224,9 @@ func _make_hud() -> void:
 		dial = Dial.new()
 		dial.g = self
 		hud.add_child(dial)
+		var mask := Mask.new()
+		mask.g = self
+		hud.add_child(mask)
 		var orders := Control.new()
 		orders.set_anchors_preset(Control.PRESET_FULL_RECT)
 		orders.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -328,6 +340,7 @@ func _show_cap(t: String) -> void:
 
 
 func _captions(dt: float) -> void:
+	if _traffic: _traffic.queue_redraw()
 	_cap_t -= dt
 	if _cap_t <= 0.0:
 		if _radio.size() > 0 and state == "play":
@@ -354,7 +367,7 @@ func goal_word() -> String:
 	match goal:
 		"fire": return "SAVE THE HOUSE"
 		"rescue": return "GET THEM OUT"
-		_: return "FLASHOVER"
+		_: return "PEOPLE AND HOUSE"
 
 
 ## Does the station own this yet?
@@ -1100,18 +1113,53 @@ func _order_pick() -> void:
 
 
 ## The radio order list, drawn only while it is held open.
+## The order list, drawn as the set you are pressing: it sits clear of the
+## instrument cluster in the corner, because covering your own air gauge to
+## talk to your crew would be a poor piece of design.
 func _draw_orders(c: Control) -> void:
 	if crew == null or not crew.open: return
 	var f := ThemeDB.fallback_font
-	var w := 420.0
-	var o := Vector2(40, c.size.y * 0.5 - Crew.ORDERS.size() * 21)
-	c.draw_rect(Rect2(o - Vector2(14, 34), Vector2(w, Crew.ORDERS.size() * 42 + 48)), Color(0.02, 0.025, 0.03, 0.88))
-	c.draw_string(f, o - Vector2(0, 8), "RADIO", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.86, 0.9, 0.15))
-	for i in Crew.ORDERS.size():
+	var n := Crew.ORDERS.size()
+	var w := 430.0
+	var h: float = n * 42.0 + 54.0
+	var o := Vector2(40, minf(c.size.y * 0.42, c.size.y - 420.0) - n * 21.0)
+	var box := Rect2(o - Vector2(14, 40), Vector2(w, h))
+	c.draw_rect(box, Color(0.02, 0.025, 0.03, 0.9))
+	c.draw_rect(box, Color(0.22, 0.24, 0.2), false, 1.0)
+	c.draw_rect(Rect2(box.position, Vector2(w, 3)), Color(0.86, 0.9, 0.15))
+	c.draw_string(f, o - Vector2(0, 12), "RADIO", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.86, 0.9, 0.15))
+	c.draw_string(f, Vector2(0, o.y - 12), "to the crew", HORIZONTAL_ALIGNMENT_RIGHT, o.x + w - 28.0, 17, Color(0.5, 0.54, 0.56))
+	for i in n:
 		var sel := i == crew.pick
 		var y: float = o.y + 34 + i * 42
-		if sel: c.draw_rect(Rect2(o.x - 8, y - 22, w - 12, 34), Color(0.86, 0.9, 0.15, 0.22))
-		c.draw_string(f, Vector2(o.x, y), "%d  %s" % [i + 1, Crew.ORDERS[i].label], HORIZONTAL_ALIGNMENT_LEFT, -1, 25, Color.WHITE if sel else Color(0.75, 0.78, 0.8))
+		if sel:
+			c.draw_rect(Rect2(o.x - 8, y - 24, w - 12, 36), Color(0.86, 0.9, 0.15, 0.2))
+			c.draw_rect(Rect2(o.x - 8, y - 24, 3, 36), Color(0.86, 0.9, 0.15))
+		c.draw_string(f, Vector2(o.x + 6, y), "%d" % (i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.86, 0.9, 0.15) if sel else Color(0.45, 0.48, 0.5))
+		c.draw_string(f, Vector2(o.x + 34, y), str(Crew.ORDERS[i].label), HORIZONTAL_ALIGNMENT_LEFT, -1, 25, Color.WHITE if sel else Color(0.72, 0.75, 0.78))
+
+
+## The panel behind a line of radio traffic: a tag, a rule, and a meter that
+## moves while someone is speaking. The words themselves are a Label on top.
+func _draw_traffic(c: Control) -> void:
+	if cap_label == null or cap_label.text == "" or state != "play": return
+	var r := cap_label.get_global_rect()
+	var pad := Vector2(26, 12)
+	var box := Rect2(r.position - pad, r.size + pad * 2.0)
+	box.position.y -= 20.0
+	box.size.y += 20.0
+	c.draw_rect(box, Color(0.02, 0.025, 0.03, 0.74))
+	c.draw_rect(Rect2(box.position, Vector2(3, box.size.y)), Color(0.86, 0.9, 0.15, 0.9))
+	var f := ThemeDB.fallback_font
+	c.draw_string(f, box.position + Vector2(14, 18), "RADIO", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.86, 0.9, 0.15, 0.85))
+	# a level meter, so you can see the set is live rather than only read it
+	var t := Time.get_ticks_msec() * 0.001
+	for i in 9:
+		var lvl: float = absf(sin(t * (5.0 + i * 0.7) + i)) * absf(sin(t * 1.7 + i * 0.5))
+		var hgt: float = 2.0 + lvl * 9.0
+		c.draw_rect(Rect2(box.end.x - 24.0 - i * 7.0, box.position.y + 16.0 - hgt, 4.0, hgt),
+				Color(0.5, 0.86, 1.0, 0.25 + 0.5 * lvl))
+	c.draw_line(box.position + Vector2(0, box.size.y), box.end, Color(0.2, 0.22, 0.24, 0.8), 1.0)
 
 
 func _notification(w: int) -> void:
