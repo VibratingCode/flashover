@@ -439,7 +439,7 @@ func build(m: Dictionary) -> void:
 	var polys := 0
 	for s in range(-house.below, house.floors):
 		var nm := NavigationMesh.new()
-		nm.agent_height = 1.5
+		nm.agent_height = 1.52 # a whole number of cell_height voxels, or the bake warns
 		nm.agent_radius = 0.26
 		nm.agent_max_climb = 0.32
 		nm.agent_max_slope = 50.0
