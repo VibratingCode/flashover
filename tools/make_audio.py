@@ -58,3 +58,14 @@ save('cough',cough(170),.7); save('cough_child',cough(330),.6)
 def ding(fs,s=.7): q=t(s); return sum(np.sin(2*np.pi*f*q)*np.exp(-q/.16) for f in fs)
 x=np.zeros(int(1.2*R)); put(x,ding([660,990]),0); put(x,ding([880,1320]),.16); save('good',x,.4)
 save('click',norm(filt(n(.05),1200,5000),1)*env(.006,.0004,.05),.4); save('valve',filt(n(.7),700,3000)*(np.sin(2*np.pi*9*t(.7))**2),.5)
+# evacuation tones: three long blasts of the engine's air horn
+def blast(s=.95):
+    q=t(s)
+    sw=np.minimum(q/.05,1)*np.minimum((s-q)/.09,1).clip(0,1)        # hard on, hard off
+    a=sum(np.sin(2*np.pi*310*k*q+k*.7)/k**.75 for k in range(1,11))  # the two horns of a real rig
+    b=sum(np.sin(2*np.pi*415*k*q+k*.3)/k**.75 for k in range(1,9))
+    growl=1+.06*np.sin(2*np.pi*7.5*q)
+    return filt((a+.85*b)*growl,120,3400)*sw
+x=np.zeros(int(4.1*R))
+for i,at in enumerate((0,1.3,2.6)): put(x,blast(),at)
+save('evac',x,.72)

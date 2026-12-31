@@ -31,6 +31,11 @@ var _step := 0.0
 var _stuck := 0.0
 var _stuck_at := Vector3.ZERO
 var _sent := Vector3(9e9, 0, 0)
+var _fl: Array = []   # the flight being walked, committed to until its far end is reached
+var _path: PackedVector3Array = PackedVector3Array()
+var _pi := 0
+var mate := false  ## the second firefighter searches the other floor
+var other: Crew = null  ## so the two of them do not search the same room
 
 
 func setup(game: Node, at: Vector3) -> void:
@@ -54,7 +59,7 @@ func order(id: String) -> void:
 		radio.emit(o.say)
 		match id:
 			"up", "down":
-				g.pump_bar = clampf(g.pump_bar + (1.0 if id == "up" else -1.0), 4.0, 12.0)
+				g.pump_bar = clampf(g.pump_bar + (1.0 if id == "up" else -1.0), 4.0, g.pump_max)
 				_say = 1.2
 				radio.emit("Pump answering %d bar." % int(g.pump_bar))
 			"carry":
@@ -125,8 +130,11 @@ func _process(dt: float) -> void:
 	var me := global_position
 	match job:
 		"with":
+			# stand off to one side, never a storey below: the gap is taken flat
 			var gap: Vector3 = g.player.global_position - me
-			_target = g.player.global_position - gap.normalized() * (1.4 if gap.length() < 7.0 else 0.6)
+			var flat := Vector3(gap.x, 0.0, gap.z)
+			var back: float = 1.4 if gap.length() < 7.0 else 0.6
+			_target = g.player.global_position - (flat.normalized() * back if flat.length() > 0.3 else Vector3.ZERO)
 		"search":
 			# anyone in the room being searched is walked to, then carried out
 			var mark: Victim = null
@@ -169,28 +177,65 @@ func _process(dt: float) -> void:
 
 
 ## Follows the baked path through the building, opening doors on the way.
+## Which storey a height is on, counting the cellar as -1.
+func _storey(y: float) -> int:
+	var h: House = g.house
+	return int(floor((y - h.origin.y + 0.35) / h.fh))
+
+
+## The flight I need next to get from my storey to the target's: [near end, far end].
+## A baked link is not reliable enough to carry a firefighter up two flights, so the
+## route between storeys is walked explicitly, one flight at a time.
+func _flight() -> Array:
+	var h: House = g.house
+	if h.flights.is_empty(): return []
+	var me := _storey(global_position.y)
+	var want := _storey(_target.y)
+	if me == want: return []
+	var i := (me if want > me else me - 1) + h.below
+	if i < 0 or i >= h.flights.size(): return []
+	var fl: Array = h.flights[i]
+	return [fl[0], fl[1]] if want > me else [fl[1], fl[0]]
+
+
 func _walk(dt: float) -> void:
-	if _target.distance_to(_sent) > 0.6: # asking for a new route every frame never lets one finish
-		_sent = _target
-		agent.target_position = _target
-	var far := global_position.distance_to(_target)
-	if far < 0.6 or (agent.is_navigation_finished() and far < 1.6):
+	var goal := _target
+	if not _fl.is_empty(): # once on a flight, finish it: half way up is nowhere
+		var up: Vector3 = _fl[1] - global_position
+		if up.length() < 0.5:
+			global_position = _fl[1]
+			_fl = []
+		else:
+			global_position += up.normalized() * (1.5 if carrying == null else 1.1) * dt
+			rotation.y = lerp_angle(rotation.y, atan2(up.x, up.z), minf(1.0, dt * 6.0))
+			if fig.mode != "walk": fig.set_pose("walk")
+			_stuck = 0.0
+			_stuck_at = global_position
+			return
+	var fl := _flight()
+	if not fl.is_empty():
+		if global_position.distance_to(fl[0]) < 1.1:
+			_fl = fl
+			return
+		goal = fl[0]
+	# The route is asked for directly rather than through the agent: an agent snaps its
+	# target to the nearest patch of mesh, which in a house is often the floor below.
+	if goal.distance_to(_sent) > 0.6: # asking for a new route every frame never lets one finish
+		_sent = goal
+		_path = NavigationServer3D.map_get_path(agent.get_navigation_map(), global_position, goal, true, 1 << (_storey(global_position.y) + g.house.below))
+		_pi = 0
+	var far := global_position.distance_to(goal)
+	if far < 0.6:
 		if fig.mode != "idle": fig.set_pose("idle" if carrying == null else "pump")
 		return
+	while _pi < _path.size() and Vector2(_path[_pi].x - global_position.x, _path[_pi].z - global_position.z).length() < 0.5 and absf(_path[_pi].y - global_position.y) < 1.2:
+		_pi += 1
+	var next: Vector3 = _path[_pi] if _pi < _path.size() else goal
 	# the baked mesh covers the building; on open ground there is nothing to path around
-	var next := agent.get_next_path_position()
-	if absf(next.y - global_position.y) > 0.6 and Vector2(next.x - global_position.x, next.z - global_position.z).length() < 2.5:
-		# walking the flight: rise with it
-		var up := (next - global_position).normalized() * 1.5 * dt
-		global_position += up
-		rotation.y = lerp_angle(rotation.y, atan2(up.x, up.z), minf(1.0, dt * 6.0))
-		if fig.mode != "walk": fig.set_pose("walk")
-		return
 	var to := next - global_position
 	to.y = 0.0
-	var climb := absf(_target.y - global_position.y) > 1.5
-	if not climb and (to.length() < 0.25 or not agent.is_target_reachable()):
-		to = _target - global_position
+	if to.length() < 0.25:
+		to = goal - global_position
 		to.y = 0.0
 		if to.length() < 0.05: return
 		var space0 := get_world_3d().direct_space_state
@@ -203,6 +248,7 @@ func _walk(dt: float) -> void:
 				break
 	var dir := to.normalized()
 	var sp: float = (1.55 if job != "with" else clampf(far - 0.5, 0.0, 1.6) * 1.9) * (0.75 if carrying else 1.0)
+	sp = maxf(sp, 0.5) if not fl.is_empty() else sp
 	_door_ahead(dir)
 	var step := dir * sp * dt
 	global_position += step
@@ -247,6 +293,7 @@ func _next_room() -> void:
 	var bd := 1e9
 	for i in g.house.rooms.size():
 		if i in _done: continue
+		if other != null and other.job == "search" and other._room == i: continue
 		var r: Dictionary = g.house.rooms[i]
 		var p: Vector3 = g.house.room_point(r.name, 0.5, 0.5, 0.1)
 		if absf(p.y - global_position.y) > 1.6: continue

@@ -2,7 +2,7 @@ class_name Game
 extends Node3D
 ## Runs a call from dispatch to debrief.
 
-const TANK := 1900.0
+const TANK := 1900.0            # what the old engine carries; a new pump carries more
 var sim: FireSim
 var sfx: Sfx
 var player: Player
@@ -42,9 +42,18 @@ var _hush := false
 var _behind := 0.0            # how long the open menu has been out of view
 var state := "boot"           # boot, menu, brief, play, paused, done
 var clock := 0.0
+var goal := "both"       ## what this call is: "both", "fire" or "rescue"
+var limit := 0.0         ## a hard clock on the call, in seconds; 0 is none
+var collapse := 0.0      ## seconds left to get out once the building is lost; 0 until then
+var collapse_secs := 30.0
+var involved := 0.0      ## 0 to 1, how far gone the structure is
 var water_left := TANK
+var tank_size := TANK
+var pump_max := 10.0
 var hydrant_on := false
 var pump_bar := 7.0            # what the operator is giving the line
+var dept: Dictionary = Dept.fresh()  # the department you are building up
+var crew2: Crew = null         # the second firefighter, once the station has one
 var relaxed := false           # steady nozzle, gentler air and heat, for an easier run
 var crew: Crew
 var dial: Dial
@@ -163,10 +172,10 @@ func _boot() -> void:
 func _make_hud() -> void:
 	gauges = Gauges.new()
 	gauges.g = self
-	gauges.size = Vector2(330, 344)
+	gauges.size = Vector2(330, 352)
 	if vr:
 		wrist_view = SubViewport.new()
-		wrist_view.size = Vector2i(330, 344)
+		wrist_view.size = Vector2i(330, 352)
 		wrist_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		add_child(wrist_view)
 		wrist_view.add_child(gauges)
@@ -340,6 +349,31 @@ func _captions(dt: float) -> void:
 	else: prompt_label.text = pr
 
 
+## What this call is, in two or three words.
+func goal_word() -> String:
+	match goal:
+		"fire": return "SAVE THE HOUSE"
+		"rescue": return "GET THEM OUT"
+		_: return "FLASHOVER"
+
+
+## Does the station own this yet?
+func owns(id: String) -> bool:
+	return id in dept.owned
+
+
+## Put the station's kit on the engine and on your back.
+func _issue() -> void:
+	Stream.fit(owns("line"))
+	tank_size = 3000.0 if owns("pump") else TANK
+	pump_max = 14.0 if owns("pump") else 10.0
+	player.bottle = 2400.0 if owns("bottle") else Player.BOTTLE
+	player.air_l = player.bottle
+	player.air = 1.0
+	player.kit_heat = 0.62 if owns("gear") else 1.0
+	player.kit_work = 0.86 if owns("light") else 1.0
+
+
 func fire_word() -> String:
 	if sim.burn_cells > 260: return "fully involved"
 	if sim.burn_cells > 40: return "working"
@@ -368,12 +402,19 @@ func build(m: Dictionary) -> void:
 	house.sim = sim
 	house.sfx = sfx
 	level.add_child(house)
+	var pl: Dictionary = House.plans()[m.plan]
+	var deep: float = int(pl.get("below", 0)) * float(pl.get("fh", House.FH))
+	sim.set_dig(deep)
+	RenderingServer.global_shader_parameter_set("sim_o", sim.org)
+	house.clutter = Missions.clutter_override if Missions.clutter_override >= 0.0 else float(m.get("clutter", 0.0))
 	house.build(m.plan, m.seed)
 	house.set_power(true)
 	await get_tree().process_frame
 	street = Street.new()
 	level.add_child(street)
-	street.build(m.wet, m.seed + 1, house.size * 0.5)
+	var pit := Rect2()
+	if house.below > 0: pit = Rect2(house.origin.x, house.origin.z, house.size.x, house.size.y).grow(0.05)
+	street.build(m.wet, m.seed + 1, house.size * 0.5, pit)
 	fx = Fx.new()
 	level.add_child(fx)
 	fx.setup(sim)
@@ -384,36 +425,51 @@ func build(m: Dictionary) -> void:
 	hose.setup(Vector3(street.pump_pos.x + 0.35, 0.55, street.pump_pos.z + 0.1))
 	player.hose = hose
 	pump_bar = 7.0
-	var nav := NavigationRegion3D.new()
-	var nm := NavigationMesh.new()
-	nm.agent_height = 1.5
-	nm.agent_radius = 0.26
-	nm.agent_max_climb = 0.32
-	nm.agent_max_slope = 50.0
-	nm.cell_size = 0.13
-	nm.cell_height = 0.08
-	nm.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
-	nm.geometry_collision_mask = 1
-	nav.navigation_mesh = nm
-	level.add_child(nav)
+	# One navigation mesh per storey, each on its own layer. A single mesh for the whole
+	# house puts the hall and the landing on top of each other, and every route query then
+	# snaps to whichever is nearer in a straight line, which is often the wrong floor.
 	var t0 := Time.get_ticks_msec()
 	var src := NavigationMeshSourceGeometryData3D.new()
+	var probe := NavigationMesh.new()
+	probe.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+	probe.geometry_collision_mask = 1
 	for d in house.doors: d.body.collision_layer &= ~1 # doorways are ways through: the crew opens the door itself
-	NavigationServer3D.parse_source_geometry_data(nm, src, level)
+	NavigationServer3D.parse_source_geometry_data(probe, src, level)
 	for d in house.doors: d.body.collision_layer |= 1
-	NavigationServer3D.bake_from_source_geometry_data(nm, src)
-	nav.navigation_mesh = nm
-	if house.stair_a != Vector3.ZERO: # the flight itself is too tight to bake, so the route up is given directly
-		var link := NavigationLink3D.new()
-		link.start_position = house.stair_a
-		link.end_position = house.stair_b
-		link.bidirectional = true
-		link.navigation_layers = 1
-		nav.add_child(link)
-	if auto: print("NAV baked in %d ms, %d polys" % [Time.get_ticks_msec() - t0, nm.get_polygon_count()])
+	var polys := 0
+	for s in range(-house.below, house.floors):
+		var nm := NavigationMesh.new()
+		nm.agent_height = 1.5
+		nm.agent_radius = 0.26
+		nm.agent_max_climb = 0.32
+		nm.agent_max_slope = 50.0
+		nm.cell_size = 0.13
+		nm.cell_height = 0.08
+		nm.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+		nm.geometry_collision_mask = 1
+		nm.filter_baking_aabb = AABB(Vector3(-40.0, s * house.fh - 0.45, -40.0), Vector3(80.0, house.fh - 0.05, 80.0))
+		NavigationServer3D.bake_from_source_geometry_data(nm, src)
+		var nav := NavigationRegion3D.new()
+		nav.navigation_layers = 1 << (s + house.below)
+		nav.navigation_mesh = nm
+		level.add_child(nav)
+		polys += nm.get_polygon_count()
+		if auto: print("  storey %d band %.2f..%.2f polys %d" % [s, nm.filter_baking_aabb.position.y, nm.filter_baking_aabb.end.y, nm.get_polygon_count()])
+	if auto: print("NAV baked in %d ms, %d storeys, %d polys" % [Time.get_ticks_msec() - t0, house.floors + house.below, polys])
 	crew = Crew.new()
 	level.add_child(crew)
 	crew.setup(self, street.pump_pos + Vector3(0.4, -1.05, 1.4))
+	if owns("crew"):
+		crew2 = Crew.new()
+		level.add_child(crew2)
+		crew2.setup(self, street.pump_pos + Vector3(1.5, -1.05, 1.9))
+		crew2.radio.connect(func(t): say(t, 3.2))
+		crew2.mate = true
+		crew2.other = crew
+		crew.other = crew2
+	else:
+		crew2 = null
+		crew.other = null
 	crew.radio.connect(func(t): say(t, 3.2))
 	if m.rain: _make_rain()
 	if m.locked:
@@ -443,7 +499,8 @@ func build(m: Dictionary) -> void:
 		v.state_changed.connect(_victim_changed)
 		victims.append(v)
 	clock = 0.0
-	water_left = TANK
+	_issue()
+	water_left = tank_size
 	hydrant_on = false
 	fan_on = false
 	gas_on = m.get("gas", false)
@@ -492,7 +549,7 @@ func _make_rain() -> void:
 	var mt := ShaderMaterial.new()
 	mt.shader = load("res://shaders/rain.gdshader")
 	mt.set_shader_parameter("box", Vector4(house.origin.x - 0.4, house.origin.z - 0.4, house.origin.x + house.size.x + 0.4, house.origin.z + house.size.y + 0.4))
-	mt.set_shader_parameter("roof_y", house.floors * House.FH + 0.8)
+	mt.set_shader_parameter("roof_y", house.floors * house.fh + 0.8)
 	rain.material_override = mt
 	rain.custom_aabb = AABB(Vector3(-60, -5, -60), Vector3(120, 40, 120))
 	rain.layers = 2
@@ -508,6 +565,9 @@ func _feed(secs: float) -> void:
 
 func _picked(id: String) -> void:
 	sfx.play_ui("click", -8.0)
+	if id.begins_with("buy_"):
+		_buy(id.substr(4))
+		return
 	if id.begins_with("m") and id.substr(1).is_valid_int(): start(int(id.substr(1)))
 	match id:
 		"menu":
@@ -532,6 +592,9 @@ func _picked(id: String) -> void:
 		"access":
 			_help_from = state
 			_access()
+		"dept":
+			_help_from = state
+			panel.station(dept, "$" + _dollars(int(dept.money)))
 		"opts":
 			_help_from = state
 			_options()
@@ -583,6 +646,12 @@ func start(i: int) -> void:
 
 func _start(m: Dictionary) -> void:
 	mission = m
+	goal = m.get("goal", "both")
+	limit = float(m.get("limit", 0.0))
+	collapse = 0.0
+	collapse_secs = float(m.get("collapse_secs", 30.0))
+	involved = 0.0
+	_clear_t = 0.0
 	state = "brief"
 	panel.brief(m, false)
 	await _fade(1.0, 0.35)
@@ -678,31 +747,105 @@ func finish(how: String, why := "") -> void:
 	var n := victims.size()
 	var ppl := 0.0
 	for v in victims: if v.state == "safe": ppl += 0.75 + 0.25 * clampf(v.hp * 1.4, 0.0, 1.0)
-	var a := 50.0 * (ppl / n if n > 0 else 1.0)
+	# what the call was worth depends on what the call was
+	var w: Array = {"both": [50.0, 35.0, 15.0], "fire": [0.0, 70.0, 30.0], "rescue": [80.0, 0.0, 20.0]}.get(goal, [50.0, 35.0, 15.0])
+	var a: float = w[0] * (ppl / n if n > 0 else 1.0)
 	var keep := clampf(1.0 - sim.damage / 0.45, 0.0, 1.0)
-	var b := 35.0 * keep
-	var c := 15.0 * clampf(2.0 - clock / float(mission.par), 0.0, 1.0)
-	if how != "clear": c = 0.0
+	var b: float = w[1] * keep
+	var pace0: float = limit if limit > 0.0 else float(mission.par)
+	var quick_pace: float = clampf(2.0 - clock / maxf(pace0, 30.0), 0.0, 1.0)
+	var c: float = w[2] * quick_pace
+	if not (how in ["clear", "lost"]): c = 0.0
 	if how == "down": b *= 0.4
+	if how == "lost": b = 0.0
 	var total := a + b + c
-	var ok := how == "clear" and saved == n
+	var ok := false
+	match goal:
+		"fire": ok = how == "clear"
+		"rescue": ok = how in ["clear", "lost"] and saved == n
+		_: ok = how == "clear" and saved == n
 	var text := ""
 	match how:
 		"down": text = why + " The rapid intervention team pulled you out."
 		"command": text = "You handed command to the second engine."
-		_: text = "Fire's out. " + ("Everyone is out and breathing." if saved == n and n > 0 else ("The building was clear." if n == 0 else "Not everyone made it."))
-	if total > float(best.get(mission.id, 0)):
-		best[mission.id] = total
-		_save()
+		"lost": text = "The building came down. " + ("Everyone was out." if saved == n and n > 0 else ("Nobody was inside." if n == 0 else "Not everyone was."))
+		"time": text = "Command called it. The second engine took over the fire. " + ("Everyone was out by then." if saved == n and n > 0 else "")
+		_:
+			if goal == "rescue": text = "Everyone is accounted for. " + ("All of them out and breathing." if saved == n else "Not all of them made it.")
+			else: text = "Fire's out. " + ("Everyone is out and breathing." if saved == n and n > 0 else ("The building was clear." if n == 0 else "Not everyone made it."))
+	var got := Dept.reward(goal, (ppl / n if n > 0 else 1.0), keep, n, how, quick_pace)
+	var was_rank := Dept.rank_of(int(dept.xp))
+	dept.money = int(dept.money) + int(got.pay)
+	dept.xp = int(dept.xp) + int(got.xp)
+	dept.earned = int(dept.earned) + int(got.pay)
+	dept.shifts = int(dept.shifts) + 1
+	var rose := Dept.rank_of(int(dept.xp)) > was_rank
+	if total > float(best.get(mission.id, 0)): best[mission.id] = total
+	_save()
 	sfx.play_ui("good" if ok else "low_air", -5.0)
 	await _fade(0.75, 0.8)
-	panel.results({head = "CALL COMPLETE" if ok else ("FIREFIGHTER DOWN" if how == "down" else "CALL CLOSED"), ok = ok, title = mission.name, score = total, text = text,
-		rows = [["People", "%d of %d rescued" % [saved, n], "+%d" % int(a)], ["Property", "%d%% saved" % int(keep * 100), "+%d" % int(b)], ["Time", "%d:%02d" % [int(clock) / 60, int(clock) % 60], "+%d" % int(c)], ["Water used", "%d litres" % int(_used), ""], ["Doors and glass", "%d broken" % _broken(), ""]],
+	var rows := []
+	if n > 0: rows.append(["People", "%d of %d rescued" % [saved, n], "+%d" % int(a)])
+	rows.append(["Property", "lost" if how == "lost" else "%d%% saved" % int(keep * 100), "+%d" % int(b)])
+	rows.append(["Time", "%d:%02d" % [int(clock) / 60, int(clock) % 60], "+%d" % int(c)])
+	rows.append(["Water used", "%d litres" % int(_used), ""])
+	rows.append(["Doors and glass", "%d broken" % _broken(), ""])
+	rows.append(["Station budget", "$%s" % _dollars(int(dept.money)), "+$%s" % _dollars(int(got.pay))])
+	rows.append(["Experience", "%s%s" % [Dept.rank_name(int(dept.xp)), "  - promoted" if rose else ""], "+%d" % int(got.xp)])
+	_last_head = "CALL COMPLETE" if ok else ("FIREFIGHTER DOWN" if how == "down" else ("BUILDING LOST" if how == "lost" else "CALL CLOSED"))
+	panel.results({head = "CALL COMPLETE" if ok else ("FIREFIGHTER DOWN" if how == "down" else ("BUILDING LOST" if how == "lost" else "CALL CLOSED")), ok = ok, title = mission.name, score = total, text = text,
+		rows = rows,
 		buttons = [["Run it again", "again", not ok], ["Next call", "next", ok], ["Station", "menu", false]]})
 	if vr: panel.place(player.head)
 
 
 var _used := 0.0
+var _last_head := ""
+var _clear_t := 0.0
+
+
+## How far gone the building is, and the thirty seconds you get once it is lost.
+func _structure(step: float) -> void:
+	var at: float = float(mission.get("collapse_at", 0.55))
+	involved = clampf(sim.damage / maxf(at, 0.05), 0.0, 1.0)
+	if collapse > 0.0:
+		collapse -= step
+		if collapse <= 6.0: once("c6", "Get out. Now.", 2.0, true)
+		if collapse <= 0.0:
+			for v in victims:
+				if v.state in ["down", "carried"] and not player.carrying == v: v.hp = 0.0
+			if player.inside: finish("down", "The building came down on top of you.")
+			else: finish("lost")
+		return
+	if involved >= 1.0 and sim.burn_cells > 110:
+		collapse = collapse_secs
+		sfx.play_ui("evac", -3.0)
+		say("Command to all crews: the building is fully involved. Evacuation tones. You have %d seconds." % int(collapse_secs), 7.0)
+	elif involved > 0.72:
+		once("losing", "We're losing this building. Think about what you still have to get out.", 5.0)
+
+## 12400 reads as 12,400.
+func _dollars(n: int) -> String:
+	var s := str(n)
+	var out := ""
+	for i in s.length():
+		if i > 0 and (s.length() - i) % 3 == 0: out += ","
+		out += s[i]
+	return out
+
+
+## Spend the budget. Nothing here is refundable, and nothing here is cosmetic.
+func _buy(what: String) -> void:
+	for u in Dept.kit():
+		if u.id != what: continue
+		if u.id in dept.owned or int(dept.money) < int(u.cost) or Dept.rank_of(int(dept.xp)) < int(u.rank): return
+		dept.money = int(dept.money) - int(u.cost)
+		dept.owned.append(u.id)
+		sfx.play_ui("good", -7.0)
+		_save()
+		panel.station(dept, "$" + _dollars(int(dept.money)))
+		return
+
 
 func _broken() -> int:
 	var n := 0
@@ -717,6 +860,11 @@ func _load() -> void:
 	var d = JSON.parse_string(f.get_as_text())
 	if d is Dictionary:
 		best = d.get("best", {})
+		var kept = d.get("dept", null)
+		if kept is Dictionary:
+			dept = Dept.fresh()
+			for k in dept.keys(): if kept.has(k): dept[k] = kept[k]
+			dept.owned = Array(dept.owned)
 		smooth_turn = d.get("smooth", false)
 		quick = d.get("quick", false)
 		quality = clampi(int(d.get("quality", quality)), 0, 2)
@@ -732,7 +880,7 @@ func _load() -> void:
 func _save() -> void:
 	if auto: return
 	var f := FileAccess.open("user://save.json", FileAccess.WRITE)
-	if f: f.store_string(JSON.stringify({best = best, smooth = smooth_turn, volume = volume, quick = quick, quick_hand = quick_hand, quality = quality, full = full, big_text = big_text, fps = show_fps, look = look, relaxed = relaxed}))
+	if f: f.store_string(JSON.stringify({best = best, dept = dept, smooth = smooth_turn, volume = volume, quick = quick, quick_hand = quick_hand, quality = quality, full = full, big_text = big_text, fps = show_fps, look = look, relaxed = relaxed}))
 
 
 # ------------------------------------------------------------------ events
@@ -799,7 +947,7 @@ func station_done(id: String) -> void:
 			_supply_line()
 			say("Hydrant's on. You have all the water you want.", 3.5)
 		"air":
-			player.air_l = Player.BOTTLE
+			player.air_l = player.bottle
 			player.air = 1.0
 			player.effort = maxf(0.0, player.effort - 0.45)
 			sfx.play_at("click", street.tool_pos, 4.0)
@@ -943,7 +1091,9 @@ func _radio_menu(on: bool) -> void:
 
 
 func _order_pick() -> void:
-	crew.order(Crew.ORDERS[crew.pick].id)
+	var order: String = Crew.ORDERS[crew.pick].id
+	crew.order(order)
+	if crew2: crew2.order(order)
 	_radio_menu(false)
 
 
@@ -987,8 +1137,24 @@ func _play(dt: float) -> void:
 	if crew and crew.job == "with" and sim.megawatts > 7.0: once("mw", "This is more than two lines can hold. Think about where you stop it.", 4.0)
 	var out := sim.burn_cells <= 2 and sim.hot_cells < maxi(30, _peak / 14) and not gas_on
 	_out = _out + step if out else 0.0
-	if out and _out > 1.0 and _inside() > 0: once("fo", "Fire's out. Finish the search.")
-	if _out > 4.0 and _inside() == 0: finish("clear")
+	_structure(step)
+	match goal:
+		"rescue":
+			# the house is a loss: the call ends when everyone is accounted for and you are clear of it
+			if _inside() == 0:
+				once("allout", "Everyone's accounted for. Back out and let it go.", 5.0)
+				if not player.inside: _clear_t += step
+				else: _clear_t = 0.0
+				if _clear_t > 2.5: finish("clear")
+		"fire":
+			if out and _out > 4.0: finish("clear")
+		_:
+			if out and _out > 1.0 and _inside() > 0: once("fo", "Fire's out. Finish the search.")
+			if _out > 4.0 and _inside() == 0: finish("clear")
+	if limit > 0.0 and collapse <= 0.0:
+		var left := limit - clock
+		if left < 60.0: once("t60", "One minute left on this one. Command wants you out on time.", 4.0)
+		if left <= 0.0: finish("time")
 
 
 func _coach() -> void:

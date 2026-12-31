@@ -22,7 +22,7 @@ static func master(v: float) -> void:
 
 
 func _ready() -> void:
-	for n in ["fire", "water", "steam", "rain", "breath", "wood_hit", "wood_break", "glass", "door", "door_locked", "garage", "step0", "step1", "step2", "step3", "boom", "whoosh", "radio", "smoke_alarm", "low_air", "siren", "engine", "cough", "cough_child", "good", "click", "valve"]:
+	for n in ["fire", "water", "steam", "rain", "breath", "wood_hit", "wood_break", "glass", "door", "door_locked", "garage", "step0", "step1", "step2", "step3", "boom", "whoosh", "radio", "smoke_alarm", "low_air", "siren", "engine", "cough", "cough_child", "good", "click", "valve", "evac"]:
 		var s: AudioStreamWAV = load("res://audio/%s.wav" % n)
 		if n in LOOPS:
 			s.loop_mode = AudioStreamWAV.LOOP_FORWARD

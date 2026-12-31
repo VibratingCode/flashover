@@ -5,7 +5,7 @@ uniform float fog = 0.0;
 varying float al; varying vec3 lit;
 void vertex() {
 	vec4 cu = INSTANCE_CUSTOM; vec3 c = MODEL_MATRIX[3].xyz;
-	vec3 u = (c - SIM_O) / SIM_S;
+	vec3 u = (c - sim_o) / SIM_S;
 	vec4 l = in_box(u) ? textureLod(light_tex, u, 0.0) : vec4(sky_light * 2.0 + vec3(0.8, 0.9, 1.0) * flash.z * 0.25, fire_glow.w * 0.02);
 	lit = l.rgb * 1.3 + vec3(1.0, 0.42, 0.13) * l.a * 1.2 + vec3(0.9, 0.95, 1.0) * min(cone(c), 2.5) * 0.30 + 0.02;
 	float age = cu.x; float spl = cu.w;

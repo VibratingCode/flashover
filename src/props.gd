@@ -422,3 +422,35 @@ func _car_shape(c: Color) -> void:
 		b.use(Color(0.9, 0.9, 0.85), 0, 0.1).box(Vector3(s * 0.62, 0.66, 2.13), Vector3(0.36, 0.14, 0.06), 0.02)
 		b.use(Color(0.5, 0.02, 0.02), 0, 0.15, 0.0, 0.15).box(Vector3(s * 0.62, 0.72, -2.13), Vector3(0.36, 0.12, 0.06), 0.02)
 	b.use(Color(0.04, 0.04, 0.045), 0, 0.5).box(Vector3(0, 0.5, 2.14), Vector3(0.8, 0.2, 0.05), 0.01)
+
+
+## A heap of bagged clothes and papers. Light, dry, and it goes up fast.
+func heap(w := 0.9, h := 0.8) -> void:
+	var n := 3 + rng.randi() % 4
+	for i in n:
+		var r := rng.randf_range(0.18, 0.3) * (w / 0.9)
+		var p := Vector3(rng.randf_range(-w, w) * 0.4, r * 0.85 + rng.randf() * h * 0.35, rng.randf_range(-w, w) * 0.35)
+		b.use(pick(CLOTH), 0, 0.9).box(p, Vector3(r * 1.7, r * 1.5, r * 1.6), 0.08)
+	fuel(Vector3(-w * 0.55, 0, -w * 0.45), Vector3(w * 0.55, h, w * 0.45), 0.95, 250, 1.05)
+	solid(Vector3(-w * 0.55, 0, -w * 0.45), Vector3(w * 0.55, minf(h, 0.85), w * 0.45))
+
+
+## Newspapers and magazines, stacked to the hip. The classic hoarder fuel.
+func stacks(h := 1.0) -> void:
+	var y := 0.0
+	while y < h:
+		var t2 := rng.randf_range(0.08, 0.18)
+		var s := Vector3(rng.randf_range(0.3, 0.42), t2, rng.randf_range(0.26, 0.36))
+		b.use(Color(0.72, 0.68, 0.56).lerp(Color(0.46, 0.4, 0.3), rng.randf()), 0, 0.98).box(Vector3(rng.randf_range(-0.05, 0.05), y + t2 * 0.5, rng.randf_range(-0.04, 0.04)), s, 0.003)
+		y += t2
+	fuel(Vector3(-0.28, 0, -0.24), Vector3(0.28, h, 0.24), 1.1, 255, 1.25)
+	solid(Vector3(-0.26, 0, -0.22), Vector3(0.26, h, 0.22))
+
+
+## A stack of plastic tubs. They melt, drip and burn hot.
+func tubs(n := 3) -> void:
+	for i in n:
+		var c := Color(0.3, 0.42, 0.52) if i % 2 == 0 else Color(0.5, 0.46, 0.3)
+		b.use(c, 0, 0.5).box(Vector3(0, 0.17 + 0.34 * i, 0), Vector3(0.58, 0.32, 0.42), 0.02)
+	fuel(Vector3(-0.3, 0, -0.22), Vector3(0.3, 0.34 * n, 0.22), 0.7, 330, 1.6)
+	solid(Vector3(-0.3, 0, -0.22), Vector3(0.3, 0.34 * n, 0.22))

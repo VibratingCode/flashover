@@ -16,7 +16,7 @@ global uniform float smoke_steps;
 global uniform float fx_level;      // 0 headset and handheld, 1 balanced, 2 high
 global uniform vec4 seat_a;         // the two strongest fires: xyz, w strength with flicker
 global uniform vec4 seat_b;
-const vec3 SIM_O = vec3(-9.0, 0.0, -7.0);
+global uniform vec3 sim_o;
 const vec3 SIM_S = vec3(18.0, 7.0, 14.0);
 
 vec3 tonemap(vec3 x) {
@@ -35,7 +35,7 @@ float cone(vec3 p) { // headlamp intensity at a point
 vec4 smoke(vec3 ro, vec3 p, float jit, float steps) {
 	vec3 rd = p - ro; float len = length(rd); rd /= max(len, 1e-4);
 	vec3 inv = 1.0 / (rd + vec3(1e-5));
-	vec3 a = (SIM_O - ro) * inv, b = (SIM_O + SIM_S - ro) * inv;
+	vec3 a = (sim_o - ro) * inv, b = (sim_o + SIM_S - ro) * inv;
 	vec3 mn = min(a, b), mx = max(a, b);
 	float t0 = max(max(mn.x, mn.y), max(mn.z, 0.0));
 	float t1 = min(min(mx.x, mx.y), min(mx.z, len));
@@ -46,7 +46,7 @@ vec4 smoke(vec3 ro, vec3 p, float jit, float steps) {
 	float t = t0 + ds * jit;
 	for (float i = 0.0; i < n; i += 1.0) {
 		vec3 q = ro + rd * t;
-		vec4 v = texture(vol_tex, (q - SIM_O) / SIM_S);
+		vec4 v = texture(vol_tex, (q - sim_o) / SIM_S);
 		if (fx_level > 0.5 && v.a > 0.02) { // curls and holes finer than the simulation grid, drifting upward
 			float c = textureLod(noise_tex, q.xy * 0.21 + vec2(q.z * 0.13, TIME * 0.045), 0.0).r + textureLod(noise_tex, q.zy * 0.34 + vec2(q.x * 0.11, TIME * 0.08), 0.0).g;
 			v *= clamp(0.12 + (c - 0.62) * 2.3, 0.15, 2.1);

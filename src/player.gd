@@ -32,6 +32,9 @@ var skin := 37.0                # under the gear, degrees
 var burns := 0.0
 var cohb := 0.004               # a little carbon monoxide to start with, as anyone has
 const BOTTLE := 1800.0          # litres of free air in a 6.8 litre, 300 bar cylinder
+var bottle := BOTTLE            # what the station actually issues
+var kit_heat := 1.0             # how fast heat gets through the coat
+var kit_work := 1.0             # how hard the set is to carry
 var air_l := BOTTLE
 var carrying: Victim = null
 var here := {t = 20.0, s = 0.0, burn = 0.0, ts = 20.0, l = 0.0, o = 1.0, g = 0.0, w = 0.0}
@@ -1083,18 +1086,18 @@ func _vitals(dt: float) -> void:
 	var easy: bool = g.relaxed
 	# how hard the body is working, in litres of air a minute: standing, walking, hauling, hose in hand
 	var speed := Vector2(velocity.x, velocity.z).length()
-	var want := 24.0 + speed * 20.0 + (40.0 if carrying else 0.0) + (12.0 if flow > 0.3 else 0.0) + (16.0 if crouch > 0.5 and speed > 0.3 else 0.0) + effort * 35.0 + heat * 30.0
+	var want := (24.0 + speed * 20.0 + (40.0 if carrying else 0.0) + (12.0 if flow > 0.3 else 0.0) + (16.0 if crouch > 0.5 and speed > 0.3 else 0.0) + effort * 35.0 + heat * 30.0) * kit_work
 	work = lerpf(work, want, minf(1.0, dt * 0.5))
 	if on_air:
 		air_l = maxf(0.0, air_l - work / 60.0 * dt * (0.75 if easy else 1.0))
-		air = air_l / BOTTLE
+		air = air_l / bottle
 	# heat: the gear holds it off for a while, then your skin climbs and burns
 	var tt: float = lerpf(maxf(here.t, feet.t), (here.t + feet.t) * 0.5, 0.4)
 	var rad: float = minf(here.l, 3.0) * 7.0 + minf(here.burn * 4.0, 2.0) * 6.0        # kW/m2 of radiant heat
 	var kw: float = (tt - skin) * 0.021 + rad * 0.68
 	if flow > 0.3 and pattern > 0.35: kw *= 1.0 - 0.3 * pattern                        # a fog curtain in front of you
 	if crouch > 0.5 or (vr and drop > 0.3): kw *= 0.78
-	skin += (kw * (0.55 if easy else 1.0) - (skin - 36.8) * 0.75) * dt * 0.42
+	skin += (kw * kit_heat * (0.55 if easy else 1.0) - (skin - 36.8) * 0.75) * dt * 0.42
 	skin = clampf(skin, 36.0, 90.0)
 	heat = clampf((skin - 37.0) / 7.0, 0.0, 1.4)                                       # 44 C is where skin starts to hurt
 	if skin > 44.0: burns += pow(skin - 43.0, 2.0) * 0.0023 * dt

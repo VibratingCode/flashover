@@ -40,6 +40,17 @@ Click 1 is a straight stream: it throws about 13 m, punches through to the seat 
 ### The crew
 Your partner and the pump operator are on the radio. They find their own way through the house, open doors, search room by room and carry people out, and they will raise or drop the pump pressure for you — which you will see at the tip and feel in the kick.
 
+### The call
+Not every call is the same job. Some are a fire in an empty house and the building is all you have to save. Some are a write-off before you arrive and you are there for the people only. Most are both, in that order. One or two are on the clock.
+
+If you do not get on top of it, the building keeps going. Watch the thin bar at the bottom of the gauges: when it fills, the whole place is alight, the evacuation tones go, and you have thirty seconds to be outside — carrying someone or not. How long that takes is set per call.
+
+### The houses
+Bungalows, two-storey houses, a narrow three-storey terrace with low ceilings and two flights of stairs, and a house with a cellar, where the fire is below you and everything it makes comes up the only way out. Some are tidy; some are packed with bagged clothes, newspaper stacked to the hip and plastic tubs in every doorway, which is both more fuel and less room to work.
+
+### The station
+You start on a small station with a 1800 L cylinder, old kit and one line. Every call pays, and pays better for saving people and saving the building, and earns experience that promotes you. Between calls, *The station* spends it: bigger cylinders, modern turnout gear, lighter sets, a 65 mm attack line, a stronger pump and a bigger tank, and eventually a second firefighter. About ten good calls buys the lot.
+
 ### Your body
 Air goes out of the set at the rate you are working: about 24 L/min standing still, over 120 L/min running with someone over your shoulder in the heat. A 1800 L cylinder is 15–25 minutes of real work, not an hour. Heat gets through the kit over time and burns build up; crouching and a fog curtain hold it off. Anyone you find is dying on a real clock too — carbon monoxide, hypoxia and burns, each adding up.
 
@@ -49,6 +60,7 @@ Choose *Options > Graphics: handheld*. It is picked for you on computers without
 ## This is a beta
 - It has not been tried on a real ROG Ally yet. If you do, turn on *Options > Frame rate* and say what you see.
 - A Quest 3 version exists in this code, but this release is for Windows only.
+- Your station carries over between sessions; deleting the save resets it.
 - Please report bugs in [Issues](../../issues), with your graphics chip and which call you were on.
 
 ## Build it yourself

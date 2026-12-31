@@ -7,8 +7,8 @@ varying vec3 wp;
 void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
 	vec3 V = normalize(CAMERA_POSITION_WORLD - wp);
-	float stain = texture(surf_tex, (wp + inward * 0.2 - SIM_O) / SIM_S).a;
-	vec4 l = texture(light_tex, (wp + inward * 0.5 - SIM_O) / SIM_S);
+	float stain = texture(surf_tex, (wp + inward * 0.2 - sim_o) / SIM_S).a;
+	vec4 l = texture(light_tex, (wp + inward * 0.5 - sim_o) / SIM_S);
 	vec4 nz = texture(noise_tex, UV * 1.3 + wp.xz * 0.1);
 	float line = smoothstep(0.06, 0.0, abs(nz.r - 0.5)) * smoothstep(0.45, 0.6, nz.g + crack * 0.4) * step(0.05, crack);
 	float f = 0.05 + 0.9 * pow(1.0 - abs(dot(V, inward)), 4.0);

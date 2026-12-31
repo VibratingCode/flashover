@@ -4,8 +4,17 @@ extends RefCounted
 ## `p` is the pattern: 0 straight stream, 1 widest fog, in 64 clicks.
 
 const STEPS := 64
-const K := 179.5                # L/min per sqrt(bar) at the nozzle
+const K := 179.5                # L/min per sqrt(bar) at the nozzle, 45 mm line
 const LOSS := 1.4626e-5         # friction in the whole line, bar per (L/min)^2: 3.3 bar at full flow
+
+## The line the station owns. The 65 mm upgrade flows far more for the same
+## pressure, because a wider hose loses much less to friction.
+static var k := K
+static var loss := LOSS
+
+static func fit(big: bool) -> void:
+	k = 258.0 if big else K
+	loss = 6.15e-6 if big else LOSS
 const LATENT := 2500.0          # kJ to warm and boil a kilogram of water
 
 
@@ -25,8 +34,8 @@ static func half(p: float) -> float:
 ## Pressure at the tip in bar, flow in L/min, for a bale opened by `open`.
 static func solve(pump: float, climb: float, bends: int, open := 1.0) -> Vector2:
 	var head := maxf(0.0, pump - climb * 0.098)
-	var kq := K * open
-	var bar := head / (1.0 + LOSS * (1.0 + 0.05 * bends) * kq * kq)
+	var kq := k * open
+	var bar := head / (1.0 + loss * (1.0 + 0.05 * bends) * kq * kq)
 	return Vector2(bar, kq * sqrt(bar))
 
 

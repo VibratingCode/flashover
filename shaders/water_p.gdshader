@@ -2,7 +2,7 @@ shader_type particles;
 uniform vec3 nozzle; uniform vec3 aim; uniform float fog = 0.0; uniform float half_a = 0.01; uniform float speed = 25.0; uniform float drag = 0.02; uniform float flow = 0.0; uniform vec3 carry;
 uniform sampler3D face_tex : filter_nearest, repeat_disable;
 uniform sampler3D mat_tex : filter_nearest, repeat_disable;
-const vec3 SIM_O = vec3(-9.0, 0.0, -7.0); const vec3 HS = vec3(0.5, 0.25, 0.5);
+global uniform vec3 sim_o; const vec3 HS = vec3(0.5, 0.25, 0.5);
 float r(inout uint s) { s = s * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return float((w >> 22u) ^ w) / 4294967295.0; }
 bool ok(ivec3 c) { return all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, ivec3(36, 28, 28))); }
 void start() {
@@ -23,7 +23,7 @@ void process() {
 		VELOCITY.y -= 9.8 * DELTA; VELOCITY /= 1.0 + drag * length(VELOCITY) * DELTA;
 		vec3 np = p + VELOCITY * DELTA;
 		bool hit = np.y < 0.03; vec3 nr = vec3(0.0, 1.0, 0.0);
-		ivec3 a = ivec3(floor((p - SIM_O) / HS)), b = ivec3(floor((np - SIM_O) / HS));
+		ivec3 a = ivec3(floor((p - sim_o) / HS)), b = ivec3(floor((np - sim_o) / HS));
 		if (!hit && a != b && ok(a) && ok(b)) {
 			if (b.x != a.x && texelFetch(face_tex, ivec3(max(a.x, b.x), a.y, a.z), 0).r < 0.3) { hit = true; nr = vec3(-sign(VELOCITY.x), 0.0, 0.0); }
 			else if (b.z != a.z && texelFetch(face_tex, ivec3(b.x, a.y, max(a.z, b.z)), 0).b < 0.3) { hit = true; nr = vec3(0.0, 0.0, -sign(VELOCITY.z)); }

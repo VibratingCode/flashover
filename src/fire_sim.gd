@@ -58,6 +58,8 @@ var clock: float: # simulated seconds, so pre-burn ages windows and ceilings too
 var _out_acc := 0.0
 var _pending := false
 var _epoch := 0
+var org := ORIGIN  # the grid's corner; drops below the street when a house has a basement
+var dug := 0       # how many cells of that drop are earth rather than sky
 
 var blocks := PackedInt32Array()
 # totals, refreshed by readback
@@ -195,15 +197,23 @@ static func idx(c: Vector3i) -> int:
 
 
 ## Authoring coordinates: quarter-metre units from the grid origin.
-static func cell(p: Vector3) -> Vector3i:
-	return Vector3i(((p - ORIGIN) / H).floor())
+func cell(p: Vector3) -> Vector3i:
+	return Vector3i(((p - org) / H).floor())
 
 
 static func has(c: Vector3i) -> bool:
 	return c.x >= 0 and c.y >= 0 and c.z >= 0 and c.x < N.x and c.y < N.y and c.z < N.z
 
 
+## Dig the grid down below the street, so a house can have a basement.
+## `d` metres, in whole cells. Everything below grade starts as packed earth.
+func set_dig(d: float) -> void:
+	dug = int(round(d * 4.0))
+	org = ORIGIN - Vector3(0.0, dug * HS.y, 0.0)
+
+
 ## Clear authoring data: everything open and outdoors, solid ground.
+## Below grade there is no sky and no air: the house hollows out what it needs.
 func begin_layout() -> void:
 	faces.fill(255)
 	mats.fill(0)
@@ -211,12 +221,42 @@ func begin_layout() -> void:
 	for z in N.z:
 		for x in N.x:
 			faces[idx(Vector3i(x, 0, z)) + 1] = 0
+			for y in dug:
+				var i := idx(Vector3i(x, y, z))
+				faces[i] = 0
+				faces[i + 1] = 0
+				faces[i + 2] = 0
+				faces[i + 3] = 0
+	for z in N.z:
+		for x in N.x:
+			if dug > 0: faces[idx(Vector3i(x, dug, z)) + 1] = 0
+
+
+## Cut a void back out of the earth, for the inside of a basement.
+## Faces on the box's own boundary stay shut: the walls are the house's job.
+func hollow(a: Vector3i, b: Vector3i) -> void:
+	for z in range(maxi(a.z / 2, 0), mini(b.z / 2, N.z)):
+		for y in range(maxi(a.y, 0), mini(b.y, N.y)):
+			for x in range(maxi(a.x / 2, 0), mini(b.x / 2, N.x)):
+				var i := idx(Vector3i(x, y, z))
+				faces[i] = 255 if x > a.x / 2 else 0
+				faces[i + 1] = 255 if y > a.y else 0
+				faces[i + 2] = 255 if z > a.z / 2 else 0
+				faces[i + 3] = 0
+	for z in range(maxi(a.z / 2, 0), mini(b.z / 2, N.z)):
+		for x in range(maxi(a.x / 2, 0), mini(b.x / 2, N.x)):
+			if b.y < N.y: faces[idx(Vector3i(x, b.y, z)) + 1] = 0
+	for y in range(maxi(a.y, 0), mini(b.y, N.y)):
+		for z in range(maxi(a.z / 2, 0), mini(b.z / 2, N.z)):
+			if b.x / 2 < N.x: faces[idx(Vector3i(b.x / 2, y, z))] = 0
+		for x in range(maxi(a.x / 2, 0), mini(b.x / 2, N.x)):
+			if b.z / 2 < N.z: faces[idx(Vector3i(x, y, b.z / 2)) + 2] = 0
 
 
 func set_indoor(a: Vector3i, b: Vector3i) -> void:
-	for z in range(a.z / 2, b.z / 2):
-		for y in range(a.y, b.y):
-			for x in range(a.x / 2, b.x / 2):
+	for z in range(maxi(a.z / 2, 0), mini(b.z / 2, N.z)):
+		for y in range(maxi(a.y, 0), mini(b.y, N.y)):
+			for x in range(maxi(a.x / 2, 0), mini(b.x / 2, N.x)):
 				faces[idx(Vector3i(x, y, z)) + 3] = 0
 
 
@@ -254,8 +294,8 @@ func put_fuel(c: Vector3i, capacity: float, ignite: float, strength: float, kind
 
 
 func fuel_box(p0: Vector3, p1: Vector3, capacity: float, ignite: float, strength: float) -> void:
-	var q0 := (p0 - ORIGIN) / HS
-	var q1 := (p1 - ORIGIN) / HS
+	var q0 := (p0 - org) / HS
+	var q1 := (p1 - org) / HS
 	for z in range(int(q0.z), int(ceilf(q1.z))):
 		for y in range(int(maxf(q0.y, 0.0)), int(ceilf(q1.y))):
 			for x in range(int(q0.x), int(ceilf(q1.x))):
@@ -265,7 +305,7 @@ func fuel_box(p0: Vector3, p1: Vector3, capacity: float, ignite: float, strength
 
 ## Lamp emission at a world point; black switches it off.
 func set_lamp(p: Vector3, c: Color) -> void:
-	var g := Vector3i(((p - ORIGIN) / HS).floor())
+	var g := Vector3i(((p - org) / HS).floor())
 	if not has(g): return
 	var i := idx(g)
 	emit_map[i] = int(clampf(c.r, 0, 1) * 255.0)
@@ -304,7 +344,7 @@ func commit_layout() -> void:
 ## Water, gas cooling, heat or blast applied at a point. Values are rates; `secs` is how long this call stands for.
 func deposit(p: Vector3, secs: float, radius: float, water: float, cool := 0.0, heat := 0.0, blast := 0.0) -> void:
 	if _ndep >= 128: return
-	var q := p - ORIGIN
+	var q := p - org
 	var k := secs / DT
 	_deps.append_array([q.x, q.y, q.z, maxf(radius, 0.4), water * k, cool * k, heat * k, blast * k])
 	_ndep += 1
@@ -313,7 +353,7 @@ func deposit(p: Vector3, secs: float, radius: float, water: float, cool := 0.0, 
 func sample(p: Vector3) -> Dictionary:
 	# one row of blocks straddles the floor between storeys: read the air on the asker's side of it
 	if p.y >= 2.5 and p.y < 3.0: p.y = 3.1 if p.y >= 2.74 else 2.4
-	var c := Vector3i(((p - ORIGIN) / BSIZE).floor())
+	var c := Vector3i(((p - org) / BSIZE).floor())
 	if c.x < 0 or c.y < 0 or c.z < 0 or c.x >= BN.x or c.y >= BN.y or c.z >= BN.z or stamp == 0:
 		return {t = 20.0, s = 0.0, burn = 0.0, ts = 20.0, l = 0.0, o = 1.0, g = 0.0, w = 0.0, co = 0.0}
 	var i := (c.x + c.y * BN.x + c.z * BN.x * BN.y) * 8
@@ -351,7 +391,7 @@ func _upload() -> void:
 	if _nfan > 0:
 		var fb := PackedFloat32Array()
 		for f in blow:
-			var q: Vector3 = f[0] - ORIGIN
+			var q: Vector3 = f[0] - org
 			fb.append_array([q.x, q.y, q.z, f[2], f[1].x, f[1].y, f[1].z, f[3]])
 		var bb := fb.to_byte_array()
 		rd.buffer_update(fan_buf, 0, bb.size(), bb)
@@ -471,5 +511,5 @@ func _scan_some() -> void:
 	clusters.clear()
 	for k in _acc_c:
 		var e: Vector4 = _acc_c[k]
-		clusters.append([ORIGIN + Vector3(e.x, e.y, e.z) / e.w, e.w])
+		clusters.append([org + Vector3(e.x, e.y, e.z) / e.w, e.w])
 	clusters.sort_custom(func(a, b): return a[1] > b[1])

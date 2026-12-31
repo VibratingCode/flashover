@@ -7,7 +7,7 @@ void vertex() {
 	vec4 cu = INSTANCE_CUSTOM; vec3 c = MODEL_MATRIX[3].xyz;
 	ag = cu.x; sd = cu.z;
 	float age = cu.x, dist = length(c - CAMERA_POSITION_WORLD);
-	vec3 u = (c - SIM_O) / SIM_S;
+	vec3 u = (c - sim_o) / SIM_S;
 	vec4 l = in_box(u) ? textureLod(light_tex, u, 0.0) : vec4(sky_light * 2.0, 0.0);
 	vec3 lit = l.rgb * 1.1 + vec3(1.0, 0.50, 0.22) * l.a * 0.9 + vec3(0.9, 0.95, 1.0) * min(cone(c), 2.0) * 0.35 + 0.03;
 	float al = 0.30 * cu.y * smoothstep(0.0, 0.10, age) * (1.0 - smoothstep(0.25, 1.0, age)) * smoothstep(0.35, 1.1, dist);

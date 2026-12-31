@@ -10,7 +10,7 @@ void vertex() {
 	vec3 seed = INSTANCE_CUSTOM.xyz;
 	vec3 drift = vec3(TIME * 0.12, sin(TIME * 0.3 + sd * 20.0) * 0.1, TIME * 0.05);
 	vec3 c = CAMERA_POSITION_WORLD + (fract(seed + (drift - CAMERA_POSITION_WORLD) / cell) - 0.5) * cell;
-	vec3 u = (c - SIM_O) / SIM_S;
+	vec3 u = (c - sim_o) / SIM_S;
 	vec4 v = in_box(u) ? textureLod(vol_tex, u, 0.0) : vec4(0.0);
 	float dist = length(c - CAMERA_POSITION_WORLD);
 	float dens = clamp(v.a * 0.22, 0.0, 0.34) * smoothstep(0.35, 0.9, dist) * smoothstep(1.75, 1.1, dist);

@@ -25,7 +25,7 @@ void seat_light(vec4 f, vec3 p, vec3 n, vec3 v, float r, float jit, inout vec3 d
 	for (float i = 0.0; i < 7.0; i += 1.0) {
 		float t = 0.42 + (i + jit) / 7.0 * (far - 0.42);
 		if (t > far) break;
-		sh *= 1.0 - 0.62 * smoothstep(0.55, 0.95, textureLod(mat_tex, (p + n * 0.12 + l * t - SIM_O) / SIM_S, 0.0).a);
+		sh *= 1.0 - 0.62 * smoothstep(0.55, 0.95, textureLod(mat_tex, (p + n * 0.12 + l * t - sim_o) / SIM_S, 0.0).a);
 	}
 	vec3 c = vec3(1.0, 0.43, 0.13) * nl * sh * 5.5;
 	dif += c; spc += c * ggx(n, v, l, max(r, 0.14)) * 1.6;
@@ -63,7 +63,7 @@ void fragment() {
 
 	float temp = 18.0, L = 0.0; vec3 amb = sky_light * 1.3;
 	float ext = ext_k < 0.0 ? COLOR.a : ext_k;
-	vec3 u = (wp + n0 * 0.10 - SIM_O) / SIM_S;
+	vec3 u = (wp + n0 * 0.10 - sim_o) / SIM_S;
 	float wet = 0.0;
 	if (in_box(u)) {
 		vec4 s = texture(surf_tex, u);
@@ -88,8 +88,8 @@ void fragment() {
 		float bed = smoothstep(0.25, 0.75, nb) * 0.55 + 0.12, seam = smoothstep(0.16, 0.0, crack);
 		em += vec3(1.0, 0.15 + 0.17 * k, 0.015 + 0.03 * k) * k * k * (1.7 * bed + 2.2 * seam) * smoothstep(0.1, 0.5, s.r) * pulse * (1.0 - wet);
 		temp = mix(s.g, min(s.g, 24.0), wet * 0.75);
-		vec4 lf = texture(light_tex, (wp + n0 * 0.36 - SIM_O) / SIM_S);
-		vec4 lb = texture(light_tex, (wp + (n0 + N) * 0.45 - SIM_O) / SIM_S);
+		vec4 lf = texture(light_tex, (wp + n0 * 0.36 - sim_o) / SIM_S);
+		vec4 lb = texture(light_tex, (wp + (n0 + N) * 0.45 - sim_o) / SIM_S);
 		amb = mix(lf.rgb, lb.rgb, 0.6); L = mix(lf.a, lb.a, 0.6);
 		float fl = (fx_level > 0.5 ? 0.50 : 0.72) + 0.56 * texture(noise_tex, vec2(wp.x * 0.05 + TIME * 0.35, wp.z * 0.05 - TIME * 0.27)).r;
 		L *= fl;
@@ -125,7 +125,7 @@ void fragment() {
 		if (pat == 15) em += COLOR.rgb * (cone(wp) * 0.7 * pow(max(dot(ld, V), 0.0), 8.0) + 0.03 + 0.10 * (flash.x + flash.y) * ext);
 		vec3 F0 = mix(vec3(0.04), col, metal);
 		if (rough < 0.55) { // soft reflection from the light field, or a night sky outdoors
-			vec3 R = reflect(-V, N); vec3 ru = (wp + R * 0.9 - SIM_O) / SIM_S;
+			vec3 R = reflect(-V, N); vec3 ru = (wp + R * 0.9 - sim_o) / SIM_S;
 			vec4 rl = in_box(ru) ? texture(light_tex, ru) : vec4(sky_light * (1.4 + 1.6 * smoothstep(-0.1, 0.35, R.y)), 0.0);
 			spc += (rl.rgb + vec3(1.0, 0.42, 0.12) * rl.a * 2.0 * (0.6 + 0.8 * step(0.0, R.y))) * (1.0 - rough * 1.6);
 		}

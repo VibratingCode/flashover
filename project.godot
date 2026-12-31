@@ -46,6 +46,10 @@ openxr/foveation_eye_tracked=false
 shaders/enabled=true
 
 [shader_globals]
+sim_o={
+"type": "vec3",
+"value": Vector3(-9, 0, -7)
+}
 lamp_pos={
 "type": "vec3",
 "value": Vector3(0, -50, 0)

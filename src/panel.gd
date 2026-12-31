@@ -211,6 +211,7 @@ func menu(missions: Array, best: Dictionary, vol: float) -> void:
 		if s > 0: label(v, "Best  %d" % int(s), 20, LIME)
 	_space()
 	r = _row()
+	button(r, "The station", "dept").size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button(r, "Accessibility" if vr else "Options", "access" if vr else "opts").size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button(r, _vol(vol), "vol").size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button(r, "Controls", "help").size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -223,6 +224,14 @@ func brief(m: Dictionary, ready_now: bool) -> void:
 	label(box, "DISPATCH", 22, LIME)
 	label(box, m.name, 52, Color.WHITE)
 	label(box, m.brief, 28, Color(0.86, 0.88, 0.9), true)
+	label(box, "Your job", 24, LIME)
+	var job: String = {
+		"fire": "Nobody is inside. Save the building.",
+		"rescue": "The building is a loss. Get everyone out, then get out yourself.",
+	}.get(m.get("goal", "both"), "Get everyone out, then put it out.")
+	if float(m.get("limit", 0.0)) > 0.0:
+		job += "  You have %d minutes %02d seconds." % [int(m.limit) / 60, int(m.limit) % 60]
+	label(box, job, 27, Color(1.0, 0.82, 0.3), true)
 	label(box, "Before you go in", 24, LIME)
 	for s in m.tips: label(box, s, 25, Color(0.76, 0.8, 0.82), true)
 	_space()
@@ -234,6 +243,59 @@ func brief(m: Dictionary, ready_now: bool) -> void:
 		button(r, "Back", "menu").custom_minimum_size.x = 220
 		back_id = "menu"
 	show_panel()
+
+
+## What the department owns, and what the budget could buy next.
+func station(d: Dictionary, money_text: String) -> void:
+	_begin()
+	var head := _row()
+	label(head, "The station", 48, Color.WHITE)
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(gap)
+	label(head, money_text, 34, LIME).size_flags_vertical = Control.SIZE_SHRINK_END
+	var xp := int(d.xp)
+	var rank: String = Dept.rank_name(xp)
+	var nxt: Array = Dept.to_next(xp)
+	label(box, "%s  ·  %d %s  ·  %s" % [rank, int(d.shifts), "shift" if int(d.shifts) == 1 else "shifts", ("%d more experience to the next rank" % int(nxt[0])) if int(nxt[0]) > 0 else "nothing left to make"], 24, Color(0.72, 0.76, 0.78))
+	_space()
+	for u in Dept.kit():
+		var owned: bool = u.id in d.owned
+		var locked: bool = Dept.rank_of(xp) < int(u.rank)
+		var poor: bool = int(d.money) < int(u.cost)
+		var row := _row(16)
+		var b := button(row, "", "buy_" + u.id, owned)
+		b.custom_minimum_size = Vector2(1100, 118)
+		b.disabled = owned or locked or poor
+		var v := VBoxContainer.new()
+		v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 14)
+		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		v.add_theme_constant_override("separation", 3)
+		b.add_child(v)
+		var top := HBoxContainer.new()
+		top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		v.add_child(top)
+		label(top, u.name, 29, Color.WHITE if not b.disabled else Color(0.62, 0.66, 0.68))
+		var g2 := Control.new()
+		g2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top.add_child(g2)
+		var tag := "Owned" if owned else ("Rank: %s" % Dept.RANKS[int(u.rank)][1] if locked else "$%s" % _money(int(u.cost)))
+		label(top, tag, 26, LIME if owned else (Color(0.9, 0.5, 0.3) if locked or poor else Color(0.86, 0.9, 0.15)))
+		label(v, u.what, 22, Color(0.74, 0.78, 0.8), true)
+		label(v, u.why, 22, Color(0.56, 0.6, 0.63), true)
+	_space()
+	button(box, "Back to station", "menu")
+	back_id = "menu"
+	show_panel()
+
+
+func _money(n: int) -> String:
+	var s := str(n)
+	var out := ""
+	for i in s.length():
+		if i > 0 and (s.length() - i) % 3 == 0: out += ","
+		out += s[i]
+	return out
 
 
 func access(quick: bool, hand: int, smooth: bool) -> void:

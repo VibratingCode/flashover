@@ -10,7 +10,7 @@ void vertex() {
 	VERTEX = vec3(ring * rad, -z * len) * step(0.03, flow);
 	pw = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; pw.y -= 4.9 / max(speed * speed, 4.0) * z * z * len * len; nw = normalize((MODEL_MATRIX * vec4(ring, 0.0, 0.0)).xyz);
 	VERTEX = (inverse(MODEL_MATRIX) * vec4(pw, 1.0)).xyz;
-	vec3 u = (pw - SIM_O) / SIM_S; vec4 l = in_box(u) ? textureLod(light_tex, u, 0.0) : vec4(sky_light * 2.0 + vec3(0.8, 0.9, 1.0) * flash.z * 0.25, fire_glow.w * 0.02);
+	vec3 u = (pw - sim_o) / SIM_S; vec4 l = in_box(u) ? textureLod(light_tex, u, 0.0) : vec4(sky_light * 2.0 + vec3(0.8, 0.9, 1.0) * flash.z * 0.25, fire_glow.w * 0.02);
 	lit = l.rgb * 1.2 + vec3(1.0, 0.45, 0.15) * l.a * 1.3 + vec3(0.9, 0.95, 1.0) * min(cone(pw), 2.0) * 0.32 + 0.03;
 }
 void fragment() {

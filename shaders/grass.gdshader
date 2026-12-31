@@ -9,7 +9,7 @@ void vertex() {
 	vec3 base = mix(vec3(0.012, 0.02, 0.006), mix(vec3(0.05, 0.10, 0.025), vec3(0.11, 0.12, 0.04), v), UV.y);
 	vec3 d = vec3(0.0), s = vec3(0.0);
 	outside(wp, vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, 0.0), 1.0, d, s);
-	vec3 u = (wp + vec3(0.0, 0.2, 0.0) - SIM_O) / SIM_S;
+	vec3 u = (wp + vec3(0.0, 0.2, 0.0) - sim_o) / SIM_S;
 	if (in_box(u)) d += vec3(1.0, 0.4, 0.115) * textureLod(light_tex, u, 0.0).a * 1.5;
 	d += cone(wp) * 0.6;
 	lit = tonemap(base * d * 1.6);

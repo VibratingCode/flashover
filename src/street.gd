@@ -26,7 +26,7 @@ func _solid(a: Vector3, b: Vector3) -> void:
 	body.add_child(s)
 
 
-func build(wet: float, sd: int, half: Vector2) -> void:
+func build(wet: float, sd: int, half: Vector2, pit := Rect2()) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = sd
 	body = StaticBody3D.new()
@@ -38,7 +38,13 @@ func build(wet: float, sd: int, half: Vector2) -> void:
 	var ground_mat2 := Looks.body(0.0, 1.0)
 	var g := MeshBatch.new()
 	g.ext = 1.0
-	_solid(Vector3(-80, -1, -60), Vector3(80, 0, 60))
+	if pit.size.x > 0.0: # a cellar needs the earth taken out from under the house
+		_solid(Vector3(-80, -1, -60), Vector3(80, 0, pit.position.y))
+		_solid(Vector3(-80, -1, pit.end.y), Vector3(80, 0, 60))
+		_solid(Vector3(-80, -1, pit.position.y), Vector3(pit.position.x, 0, pit.end.y))
+		_solid(Vector3(pit.end.x, -1, pit.position.y), Vector3(80, 0, pit.end.y))
+	else:
+		_solid(Vector3(-80, -1, -60), Vector3(80, 0, 60))
 	var drive_x := 4.25 if half.x > 6.9 and half.y > 4.9 else 9.6
 	# ground is laid as strips so nothing overlaps
 	g.use(Color(0.13, 0.19, 0.07), 12, 1.0)
