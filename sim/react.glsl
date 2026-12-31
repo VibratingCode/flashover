@@ -6,7 +6,7 @@ layout(set = 0, binding = 0, rgba32f) uniform readonly image3D A0;   // T soot O
 layout(set = 0, binding = 1, rgba32f) uniform writeonly image3D A1;
 layout(set = 0, binding = 2, rgba32f) uniform readonly image3D B0;   // fuel Ts wet burn
 layout(set = 0, binding = 3, rgba32f) uniform writeonly image3D B1;
-layout(set = 0, binding = 4, rgba16f) uniform readonly image3D W0;   // steam flame spray -
+layout(set = 0, binding = 4, rgba16f) uniform readonly image3D W0;   // steam flame spray CO(percent)
 layout(set = 0, binding = 5, rgba16f) uniform writeonly image3D W1;
 layout(set = 0, binding = 6, rgba16f) uniform readonly image3D L0;
 layout(set = 0, binding = 7, rgba8) uniform readonly image3D M;      // capacity ignition strength kind
@@ -90,6 +90,7 @@ void main() {
 			b.z -= e;
 			b.y -= e * 620.0;
 			w.x += e * 2.6;
+			divt += e / dt * 1.4;                // water boiled off a hot surface swells 1700 times and pushes gas out
 			a.x = max(60.0, a.x - e * 260.0);
 		}
 		b.z = max(0.0, b.z - 0.006 * dt * (1.0 + b.z));
@@ -114,6 +115,7 @@ void main() {
 		a.x += q * 1500.0;
 		a.z = max(0.0, a.z - q * 0.17);
 		a.y += q * 0.5;
+		w.w += q * (0.05 + 1.1 * starved) + pyro * starved * 0.03 * dt; // short of air it makes carbon monoxide
 		divt += burn * 1500.0 / (a.x + 293.0) * 0.22;
 		a.x += (b.y - a.x) * 0.10 * dt;
 		b.w = burn;
@@ -125,6 +127,7 @@ void main() {
 		a.w -= r; a.z -= r * 0.18;
 		a.x += r * 1700.0;
 		a.y += r * 0.22;
+		w.w += r * (0.25 + 1.6 * (1.0 - smoothstep(0.25, 0.75, a.z)));
 		w.y = max(w.y, min(r / dt * 0.55, 1.6));
 		divt += r / dt * 1700.0 / (a.x + 293.0) * 0.5;
 	}
@@ -137,6 +140,7 @@ void main() {
 		a.z += (1.0 - a.z) * 0.8 * dt;
 		a.w *= 1.0 - 0.5 * dt;
 		w.x *= 1.0 - 0.6 * dt;
+		w.w *= 1.0 - 0.6 * dt;
 	}
 	a.y *= 1.0 - 0.004 * dt;
 	w.x *= 1.0 - 0.10 * dt;
@@ -146,6 +150,7 @@ void main() {
 	a.z = clamp(a.z, 0.0, 1.0);
 	a.w = clamp(a.w, 0.0, 1.0);
 	w.x = clamp(w.x, 0.0, 2.0);
+	w.w = clamp(w.w, 0.0, 6.0);
 	imageStore(A1, c, a);
 	imageStore(B1, c, b);
 	imageStore(W1, c, w);

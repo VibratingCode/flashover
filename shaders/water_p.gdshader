@@ -1,5 +1,5 @@
 shader_type particles;
-uniform vec3 nozzle; uniform vec3 aim; uniform float fog = 0.0; uniform float flow = 0.0; uniform vec3 carry;
+uniform vec3 nozzle; uniform vec3 aim; uniform float fog = 0.0; uniform float half_a = 0.01; uniform float speed = 25.0; uniform float drag = 0.02; uniform float flow = 0.0; uniform vec3 carry;
 uniform sampler3D face_tex : filter_nearest, repeat_disable;
 uniform sampler3D mat_tex : filter_nearest, repeat_disable;
 const vec3 SIM_O = vec3(-9.0, 0.0, -7.0); const vec3 HS = vec3(0.5, 0.25, 0.5);
@@ -8,9 +8,9 @@ bool ok(ivec3 c) { return all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, 
 void start() {
 	uint s = NUMBER ^ RANDOM_SEED;
 	vec3 z = normalize(aim), x = normalize(cross(z, vec3(0.03, 1.0, 0.02))), y = cross(x, z);
-	float a = r(s) * 6.2831, q = mix(sqrt(r(s)) * 0.018, 0.12 + 0.40 * sqrt(r(s)), fog);
+	float a = r(s) * 6.2831, q = tan(half_a) * mix(sqrt(r(s)), 0.25 + 0.75 * sqrt(r(s)), fog);
 	vec3 d = normalize(z + (x * cos(a) + y * sin(a)) * q);
-	float sp = mix(19.0, 9.5, fog) * (0.88 + 0.2 * r(s));
+	float sp = speed * (0.88 + 0.2 * r(s));
 	VELOCITY = d * sp + carry;
 	TRANSFORM = mat4(1.0);
 	TRANSFORM[3].xyz = flow > 0.05 ? nozzle + d * sp * r(s) * 0.016 : vec3(0.0, -80.0, 0.0);
@@ -20,7 +20,7 @@ void process() {
 	CUSTOM.x += DELTA / LIFETIME;
 	if (CUSTOM.y > 0.0) {
 		vec3 p = TRANSFORM[3].xyz;
-		VELOCITY.y -= 9.8 * DELTA; VELOCITY *= 1.0 - mix(0.12, 1.5, fog) * DELTA;
+		VELOCITY.y -= 9.8 * DELTA; VELOCITY /= 1.0 + drag * length(VELOCITY) * DELTA;
 		vec3 np = p + VELOCITY * DELTA;
 		bool hit = np.y < 0.03; vec3 nr = vec3(0.0, 1.0, 0.0);
 		ivec3 a = ivec3(floor((p - SIM_O) / HS)), b = ivec3(floor((np - SIM_O) / HS));

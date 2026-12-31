@@ -37,11 +37,11 @@ void main() {
 		} else { da += (AMBA - a) * 0.1; dw -= w * 0.1; }
 	}
 	float lim = sum > 0.95 ? 0.95 / sum : 1.0;
-	vec2 fixed_w = w.zw;                 // spray marks a place, it does not drift with the air
+	float mark = w.z;                    // spray marks a place, it does not drift with the air
 	a += da * lim; w += dw * lim;
 	if (any(lessThan(c.xz, ivec2(2))) || any(greaterThanEqual(c.xz, N.xz - 2)) || c.y >= N.y - 2) { a = mix(a, AMBA, 0.2); w *= 0.8; }
 	imageStore(A0, c, a);
-	w.zw = fixed_w;
+	w.z = mark;
 	imageStore(W0, c, w);
 	imageStore(B0, c, imageLoad(B1, c));
 }

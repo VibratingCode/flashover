@@ -33,12 +33,16 @@ func _draw() -> void:
 	var blink := fmod(Time.get_ticks_msec() * 0.001, 0.7) < 0.4
 	var amber := Color(1.0, 0.66, 0.1)
 	var red := Color(1.0, 0.2, 0.12) if blink else Color(0.45, 0.08, 0.05)
-	_bar(66, "AIR", p.air, red if p.air < 0.25 else (amber if p.air < 0.5 else Color(0.25, 0.75, 1.0)), "%d bar" % int(p.air * 300))
+	var mins: float = p.air_l / maxf(p.work, 18.0)
+	_bar(66, "AIR", p.air, red if p.air < 0.25 else (amber if p.air < 0.5 else Color(0.25, 0.75, 1.0)), "%d bar  %d min" % [int(p.air * 300), int(mins)])
 	_bar(112, "HEAT", minf(p.heat, 1.0), red if p.heat > 0.8 else (amber if p.heat > 0.45 else Color(0.35, 0.85, 0.45)), "%d °C" % int(p.here.t))
 	var wv: float = 1.0 if g.hydrant_on else g.water_left / g.TANK
 	_bar(158, "WATER", wv, Color(0.25, 0.75, 1.0) if wv > 0.25 else red, "hydrant" if g.hydrant_on else "%d L" % int(g.water_left))
 	_bar(204, "BODY", p.hp, Color(0.35, 0.85, 0.45) if p.hp > 0.5 else red, "%d%%" % int(p.hp * 100))
-	draw_string(_f, Vector2(16, 256), "RESCUED", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.62, 0.67, 0.7))
-	draw_string(_f, Vector2(0, 256), "%d of %d" % [g.saved, g.victims.size()], HORIZONTAL_ALIGNMENT_RIGHT, size.x - 16, 22, Color.WHITE)
-	draw_string(_f, Vector2(16, 284), "FIRE", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.62, 0.67, 0.7))
-	draw_string(_f, Vector2(0, 284), g.fire_word(), HORIZONTAL_ALIGNMENT_RIGHT, size.x - 16, 22, Color.WHITE)
+	if p.nozzle_owner >= 0:
+		draw_string(_f, Vector2(16, 250), "LINE", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.62, 0.67, 0.7))
+		draw_string(_f, Vector2(0, 250), "%d/64  %d bar  %d L/min" % [Stream.click(p.pattern_t), int(p.bar), int(p.lpm)], HORIZONTAL_ALIGNMENT_RIGHT, size.x - 16, 20, Color(0.8, 0.9, 1.0))
+	draw_string(_f, Vector2(16, 282), "RESCUED", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.62, 0.67, 0.7))
+	draw_string(_f, Vector2(0, 282), "%d of %d" % [g.saved, g.victims.size()], HORIZONTAL_ALIGNMENT_RIGHT, size.x - 16, 22, Color.WHITE)
+	draw_string(_f, Vector2(16, 312), "FIRE", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.62, 0.67, 0.7))
+	draw_string(_f, Vector2(0, 312), g.fire_word(), HORIZONTAL_ALIGNMENT_RIGHT, size.x - 16, 22, Color.WHITE)

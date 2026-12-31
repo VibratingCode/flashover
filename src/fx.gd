@@ -177,14 +177,19 @@ func _plain(n: String) -> ShaderMaterial:
 	return m
 
 
-func set_water(p: Vector3, dir: Vector3, flow: float, fog: float) -> void:
+func set_water(p: Vector3, dir: Vector3, flow: float, fog: float, bar := 7.0) -> void:
 	water_p.set_shader_parameter("nozzle", p)
 	water_p.set_shader_parameter("aim", dir)
 	water_p.set_shader_parameter("flow", flow)
 	water_p.set_shader_parameter("fog", fog)
 	water_m.set_shader_parameter("fog", fog)
+	water_p.set_shader_parameter("half_a", Stream.half(fog))
+	water_p.set_shader_parameter("speed", Stream.speed(fog, bar))
+	water_p.set_shader_parameter("drag", Stream.drag(fog))
 	if jet == null: return
 	jet_m.set_shader_parameter("fog", fog)
+	jet_m.set_shader_parameter("half_a", Stream.half(fog))
+	jet_m.set_shader_parameter("speed", Stream.speed(fog, bar))
 	jet_m.set_shader_parameter("flow", flow)
 	jet.visible = flow > 0.03
 	if jet.visible: jet.global_transform = Transform3D(Basis.looking_at(dir, Vector3.UP if absf(dir.y) < 0.98 else Vector3.RIGHT), p)

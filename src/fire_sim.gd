@@ -47,8 +47,10 @@ var plume_tex := Texture2DRD.new()
 
 var wind := Vector2(0.4, 0.15)
 var fans: Array = [] # each: [Vector3 pos, Vector3 dir, float radius, float speed]
+var jet: Array = []  # air dragged along by the hose stream, same layout
 var _deps := PackedFloat32Array()
 var _ndep := 0
+var _nfan := 0
 var _acc := 0.0
 var _time := 0.0
 var clock: float: # simulated seconds, so pre-burn ages windows and ceilings too
@@ -62,6 +64,8 @@ var blocks := PackedInt32Array()
 var burn_cells := 0
 var burn_total := 0.0
 var flame_total := 0.0
+var megawatts: float: # heat release, scaled so one burning sofa is about three
+	get: return burn_total * 0.045 + flame_total * 0.06
 var hot_cells := 0
 var damage := 0.0
 var gas_max := 0.0
@@ -120,7 +124,7 @@ func _make() -> void:
 	for k in ["M", "FACE", "EMIT"]: tex[k] = _tex3(r8)
 	tex["LIST"] = _tex2()
 	tex["PLUME"] = _tex2()
-	dep_buf = rd.storage_buffer_create(64 * 32)
+	dep_buf = rd.storage_buffer_create(128 * 32)
 	fan_buf = rd.storage_buffer_create(8 * 32)
 	hdr_buf = rd.storage_buffer_create(32 * 4)
 	blk_buf = rd.storage_buffer_create(blocks.size() * 4)
@@ -286,6 +290,7 @@ func commit_layout() -> void:
 	_deps.clear()
 	_ndep = 0
 	fans.clear()
+	jet = []
 	_acc = 0.0
 	stamp = 0
 	_pending = false
@@ -298,7 +303,7 @@ func commit_layout() -> void:
 
 ## Water, gas cooling, heat or blast applied at a point. Values are rates; `secs` is how long this call stands for.
 func deposit(p: Vector3, secs: float, radius: float, water: float, cool := 0.0, heat := 0.0, blast := 0.0) -> void:
-	if _ndep >= 64: return
+	if _ndep >= 128: return
 	var q := p - ORIGIN
 	var k := secs / DT
 	_deps.append_array([q.x, q.y, q.z, maxf(radius, 0.4), water * k, cool * k, heat * k, blast * k])
@@ -310,10 +315,10 @@ func sample(p: Vector3) -> Dictionary:
 	if p.y >= 2.5 and p.y < 3.0: p.y = 3.1 if p.y >= 2.74 else 2.4
 	var c := Vector3i(((p - ORIGIN) / BSIZE).floor())
 	if c.x < 0 or c.y < 0 or c.z < 0 or c.x >= BN.x or c.y >= BN.y or c.z >= BN.z or stamp == 0:
-		return {t = 20.0, s = 0.0, burn = 0.0, ts = 20.0, l = 0.0, o = 1.0, g = 0.0, w = 0.0}
+		return {t = 20.0, s = 0.0, burn = 0.0, ts = 20.0, l = 0.0, o = 1.0, g = 0.0, w = 0.0, co = 0.0}
 	var i := (c.x + c.y * BN.x + c.z * BN.x * BN.y) * 8
 	return {t = blocks[i] / 8.0, s = blocks[i + 1] / 8000.0, burn = blocks[i + 2] / 1000.0, ts = float(blocks[i + 3]),
-		l = blocks[i + 4] / 8000.0, o = blocks[i + 5] / 8000.0, g = blocks[i + 6] / 8000.0, w = blocks[i + 7] / 8000.0}
+		l = blocks[i + 4] / 8000.0, o = blocks[i + 5] / 8000.0, g = blocks[i + 6] / 8000.0, w = (blocks[i + 7] & 0xFFFF) / 8000.0, co = ((blocks[i + 7] >> 16) & 0xFFFF) / 8000.0}
 
 
 func _process(delta: float) -> void:
@@ -341,9 +346,11 @@ func _upload() -> void:
 	if _ndep > 0:
 		var bytes := _deps.to_byte_array()
 		rd.buffer_update(dep_buf, 0, bytes.size(), bytes)
-	if fans.size() > 0:
+	var blow := fans.slice(0, 7) + ([jet] if jet.size() > 0 else [])
+	_nfan = blow.size()
+	if _nfan > 0:
 		var fb := PackedFloat32Array()
-		for f in fans.slice(0, 8):
+		for f in blow:
 			var q: Vector3 = f[0] - ORIGIN
 			fb.append_array([q.x, q.y, q.z, f[2], f[1].x, f[1].y, f[1].z, f[3]])
 		var bb := fb.to_byte_array()
@@ -393,7 +400,7 @@ func _pc(pad: float) -> PackedByteArray:
 	b.encode_float(0, DT)
 	b.encode_float(4, _time)
 	b.encode_s32(8, _ndep)
-	b.encode_s32(12, mini(fans.size(), 8))
+	b.encode_s32(12, _nfan)
 	b.encode_float(16, wind.x)
 	b.encode_float(20, wind.y)
 	b.encode_float(24, randf())

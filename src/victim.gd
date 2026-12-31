@@ -1,6 +1,7 @@
 class_name Victim
 extends Node3D
-## Someone who needs carrying out. Smoke and heat wear them down; the mat outside saves them.
+## Someone who needs carrying out. Carbon monoxide, heat and thin air add up to a dose (after Purser and Stewart);
+## the mat outside stops the clock.
 
 signal state_changed(v)
 var sim: FireSim
@@ -12,6 +13,9 @@ var fig: Figure
 var hp := 1.0
 var state := "down" # down, carried, safe, dead_safe
 var found := false
+var cohb := 0.0                 # share of blood taken up by carbon monoxide
+var burns := 0.0
+var hypoxia := 0.0
 var _t := 0.0
 var _cough := randf_range(1.0, 4.0)
 
@@ -69,7 +73,12 @@ func _process(dt: float) -> void:
 	var s := sim.sample(global_position + Vector3(0, 0.2 if state == "down" else 0.1, 0))
 	if state == "carried": fig.mat.set_shader_parameter("ext_k", 0.0 if absf(global_position.x) < 7.1 and absf(global_position.z) < 5.1 else 1.0)
 	if hp > 0.0 and sim.running:
-		var hurt: float = clampf(s.s - 0.12, 0.0, 1.5) * 0.0042 + clampf((s.t - 75.0) / 300.0, 0.0, 2.0) * 0.05 + clampf(0.45 - s.o, 0.0, 0.45) * 0.006
-		hp = maxf(0.0, hp - hurt * _t)
+		var m := _t / 60.0
+		var rmv := 8.5 * (0.6 if child else 1.0)       # litres breathed a minute, lying still
+		cohb += 3.317e-7 * pow(s.co * 10000.0, 1.036) * rmv * m * (2.2 if child else 1.0) # small bodies fill faster
+		if s.t > 45.0: burns += pow(minf(s.t, 600.0), 3.61) / 4.1e8 * m
+		var o2: float = s.o * 20.9
+		if o2 < 15.0: hypoxia += m / exp(8.13 - 0.54 * (20.9 - o2))
+		hp = clampf(1.0 - cohb / 0.55 - burns - hypoxia, 0.0, 1.0)
 		if hp <= 0.0: state_changed.emit(self)
 	_t = 0.0

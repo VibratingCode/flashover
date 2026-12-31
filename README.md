@@ -2,7 +2,9 @@
 
 First-person house firefighting. Get them out, then put it out.
 
-The fire is simulated, not scripted. Heat, smoke, oxygen and air movement run on the graphics card, so a closed door holds a fire back, a starved room flashes when you open it, and water cools what it lands on.
+The fire is simulated, not scripted. Heat, smoke, oxygen, carbon monoxide and air movement run on the graphics card, so a closed door holds a fire back, a starved room flashes when you open it, and water cools what it lands on.
+
+The hose is simulated too. The nozzle turns through **64 settings** between a straight stream and a wide fog, and the hydraulics behind it are real: pump pressure minus friction loss down the line gives the pressure at the tip, which sets the flow, the droplet size, the reach and the kick you have to hold. Fine droplets boil in hot gas and take the heat with them; a straight stream mostly does not.
 
 ![A sofa burning in the living room](docs/living-room.jpg)
 
@@ -20,7 +22,10 @@ It needs a graphics card or chip with Vulkan. A gamepad is picked up as soon as 
 | Move, hurry | Left stick, click it | WASD, Shift |
 | Look and aim | Right stick | Mouse |
 | Spray or swing the axe | RT | Left button |
-| Fog or straight stream | Hold LT, or X | Right button |
+| Nozzle, one click at a time | D-pad up / down (hold to sweep) | Q / R, or wheel |
+| Squeeze open to fog | Hold LT (springs back) | — |
+| Snap: straight ↔ last fog | X | Right button |
+| Radio the crew | Click right stick | Tab |
 | Tools | LB / RB, or D-pad | 1, 2, 3 |
 | Doors, people, hydrant, gas | A | E |
 | Crouch | B | C or Ctrl |
@@ -28,6 +33,15 @@ It needs a graphics card or chip with Vulkan. A gamepad is picked up as soon as 
 | Pause | Menu | Esc |
 
 **Tips:** stay low, because the air near the floor is cooler and clearer. Cool the ceiling before you go in. The thermal camera shows which doors are hot.
+
+### The nozzle
+Click 1 is a straight stream: it throws about 13 m, punches through to the seat of the fire and knocks a burning object out fast, but it does little to the hot gas overhead and gives you no cover. Click 64 is a wide fog: only about 7 m of reach, but it turns the water to steam in the hot layer, drops a room's temperature fast and puts a curtain between you and the radiant heat. The middle of the dial is where most interior work is done. On a big, well-fed fire a straight stream alone will lose; fog wins it.
+
+### The crew
+Your partner and the pump operator are on the radio. They find their own way through the house, open doors, search room by room and carry people out, and they will raise or drop the pump pressure for you — which you will see at the tip and feel in the kick.
+
+### Your body
+Air goes out of the set at the rate you are working: about 24 L/min standing still, over 120 L/min running with someone over your shoulder in the heat. A 1800 L cylinder is 15–25 minutes of real work, not an hour. Heat gets through the kit over time and burns build up; crouching and a fog curtain hold it off. Anyone you find is dying on a real clock too — carbon monoxide, hypoxia and burns, each adding up.
 
 ## ROG Ally and other handhelds
 Choose *Options > Graphics: handheld*. It is picked for you on computers without a separate graphics card. It uses thinner smoke and lowers the drawing resolution when needed to keep the game smooth. *Text: large* makes gauges and captions easier to read on a small screen.
@@ -47,7 +61,7 @@ Open the folder in Godot 4.7.2 and press play. The headset version also needs th
 
 Tests (add `--audio-driver Dummy` to keep them silent):
 - `tools/sim_test.tscn -- mode=open|sealed|hose` fire behaviour.
-- `tools/play.tscn -- auto flat do=pad|bot|seat|cool mission=0` scripted play. `auto fakevr` runs the headset controls without a headset.
+- `tools/play.tscn -- auto flat do=pad|bot|seat|cool|nozzle|crew|hud mission=0` scripted play. `auto fakevr` runs the headset controls without a headset.
 - `-- perf auto flat q=0` prints frame timings (`q` is 0 handheld, 1 balanced, 2 high).
 
 Made with [Godot Engine](https://godotengine.org/license) and Blender.

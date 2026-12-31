@@ -14,7 +14,7 @@ layout(set = 0, binding = 8, rgba16f) uniform image3D HIST;            // scorch
 layout(set = 0, binding = 9, rgba32f) uniform writeonly image2D LIST;  // burning cells
 layout(set = 0, binding = 10, rgba32f) uniform writeonly image2D PLUME; // smoky cells leaving the top/outside
 layout(set = 0, binding = 11, std430) buffer HDR { uint burnN; uint plumeN; uint burnSum; uint hotN; uint lostSum; uint capSum; uint gasMax; uint flameSum; uint pad[24]; } hdr;
-layout(set = 0, binding = 12, std430) buffer BLK { uint v[]; } blk;     // per block: T S burn Tsmax L Omin G wet (fixed point)
+layout(set = 0, binding = 12, std430) buffer BLK { uint v[]; } blk;     // per block: T S burn Tsmax L O G steam+CO (fixed point)
 void main() {
 	ivec3 c = ivec3(gl_GlobalInvocationID);
 	vec4 a = imageLoad(A0, c), b = imageLoad(B0, c), w = imageLoad(W0, c), m = imageLoad(M, c);
@@ -81,5 +81,5 @@ void main() {
 	atomicAdd(blk.v[bi + 4u], uint(L * 1000.0));
 	atomicAdd(blk.v[bi + 5u], uint(a.z * 1000.0));
 	atomicAdd(blk.v[bi + 6u], uint(a.w * 1000.0));
-	atomicAdd(blk.v[bi + 7u], uint(w.x * 1000.0));
+	atomicAdd(blk.v[bi + 7u], uint(w.x * 1000.0) | (uint(w.w * 1000.0) << 16)); // steam low, carbon monoxide high
 }

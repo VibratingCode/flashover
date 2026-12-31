@@ -5,7 +5,7 @@ extends Node3D
 var parts := {}
 var mat: ShaderMaterial
 var phase := randf() * TAU
-var mode := "idle"   # idle, wave, pump, lie, carried, kneel, sit
+var mode := "idle"   # idle, walk, wave, pump, lie, carried, kneel, sit
 var scale_k := 1.0
 
 
@@ -178,3 +178,15 @@ func _process(dt: float) -> void:
 			parts.foreR.rotation.x = -0.35 + 0.12 * sin(phase * 0.9)
 		"kneel":
 			parts.armL.rotation.x = -1.0 + 0.1 * br
+		"walk":
+			var s := sin(phase * 7.0)
+			var c := cos(phase * 7.0)
+			parts.legL.rotation.x = 0.55 * s
+			parts.legR.rotation.x = -0.55 * s
+			parts.shinL.rotation.x = maxf(0.0, -0.7 * c)
+			parts.shinR.rotation.x = maxf(0.0, 0.7 * c)
+			parts.armL.rotation = Vector3(-0.45 * s, 0, -0.12)
+			parts.armR.rotation = Vector3(0.45 * s, 0, 0.12)
+			parts.foreL.rotation.x = -0.5 - 0.2 * s
+			parts.foreR.rotation.x = -0.5 + 0.2 * s
+			parts.hip.position.y = 0.92 - 0.012 * absf(c)

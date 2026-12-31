@@ -193,6 +193,9 @@ func drive():
 	if a.do == "draft": await draft(); return
 	if a.do == "pad": await pad_run(); return
 	if a.do == "seat": await seat(); return
+	if a.do == "nozzle": await nozzle(); return
+	if a.do == "hud": await hud_shots(); return
+	if a.do == "crew": await crew_test(); return
 	if a.do == "cool": await cool(); return
 	if a.do == "dark": await dark(); return
 	if a.do == "bot": await bot(); return
@@ -256,7 +259,7 @@ func bot():
 			var r: Dictionary = house.rooms[rng.randi() % house.rooms.size()]
 			var q := house.room_point(r.name, rng.randf_range(0.15,0.85), rng.randf_range(0.15,0.85), 0.05); var dd := q.distance_to(tgt)
 			if dd > 1.6 and dd < 4.5 and clear(q + Vector3(0,0.9,0), tgt) and dd < best_d: best_d = dd; player.global_position = q
-		player.crouch = 1.0; player.pattern_t = 1.0 if rng.randf() < 0.5 else 0.0
+		player.crouch = 1.0; player.pattern_t = float(a.get("pat", "-1")) if a.has("pat") else (1.0 if rng.randf() < 0.5 else 0.0)
 		for k in 3: aim(tgt + Vector3(rng.randf_range(-0.7,0.7), rng.randf_range(-0.2,0.8), rng.randf_range(-0.7,0.7))); await secs(0.5)
 		if clock - last > 12.0: last = clock; stat("bot"); 
 		if clock > 25.0 and shots == 0: shots = 1; await snap("bot25")
@@ -294,3 +297,94 @@ func dark():
 		player.global_position = house.room_point(r, 0.5, 0.5, 0.1); player.auto_fire = true; await secs(2.5 if r == "hall" else 5.0); await snap("std_" + r); stat(r)
 		player.crouch = 1.0; await secs(1.0); player.crouch = 1.0
 	get_tree().quit()
+func nozzle(): # the 64 clicks, the hydraulics, and what the water takes out of the fire
+	while state != "menu": await frames(1)
+	await start(0); _go(); await secs(1.0)
+	var r: Vector3 = house.room_point("living", 0.75, 0.75, 0.1); player.global_position = r; player.crouch = 1.0; player.hp = 1.0
+	print("HYD line %.1f m bends %d" % [hose.length, hose.bends])
+	for c in [0, 16, 32, 48, 63]:
+		player.pattern_t = float(c) / 63.0; player.auto_fire = true
+		await secs(0.7); player.hp = 1.0; player.air_l = Player.BOTTLE
+		print("CLICK %2d of 64  half %4.1f deg  %4.0f L/min  %4.1f bar  push %3.0f N  drop %4.1f mm  reach %4.1f m" % [Stream.click(player.pattern_t), rad_to_deg(Stream.half(player.pattern_t)), player.lpm, player.bar, player.push, Stream.droplet(player.pattern_t, player.bar), Stream.speed(player.pattern_t, player.bar) * 0.6])
+	player.auto_fire = false
+	for pat in [0.0, 0.45, 1.0]:
+		await start(0); _go(); await secs(1.2)
+		var tgt: Vector3 = sim.clusters[0][0] if sim.clusters.size() > 0 else r
+		var bd := 0.0
+		for rm in house.rooms: for k in 25:
+			var q := house.room_point(rm.name, 0.15 + 0.17 * (k % 5), 0.15 + 0.17 * (k / 5), 0.1)
+			var dd := q.distance_to(tgt)
+			if dd > bd and dd < 4.0 and clear(q + Vector3(0, 1.0, 0), tgt): bd = dd; player.global_position = q
+		player.crouch = 1.0; player.hp = 1.0
+		for k in 8: aim(tgt); await secs(0.2)
+		var w0 := water_left; var c0 := sim.burn_cells
+		print("WATER click %2d from %.1f m: cells %d gas %4.0f" % [Stream.click(pat), bd, c0, sim.sample(tgt).t])
+		player.pattern_t = pat; player.auto_fire = true
+		for i in 12:
+			await secs(0.5); player.hp = 1.0; player.air_l = Player.BOTTLE; aim(tgt)
+			if i % 3 == 2:
+				var s2: Dictionary = sim.sample(tgt)
+				print("   t+%.0fs cells %4d gas %4.0f burn %.2f steam %.2f CO %.3f used %3.0f L" % [(i + 1) * 0.5, sim.burn_cells, s2.t, s2.burn, s2.w, s2.co, w0 - water_left])
+		player.auto_fire = false
+		await secs(2.0)
+		print("   after: cells %d  room %4.0f C  heat on me %.2f" % [sim.burn_cells, sim.sample(tgt).t, player.heat])
+	get_tree().quit()
+func crew_test():
+	while state != "menu": await frames(1)
+	await start(1); _go(); await secs(1.2)
+	print("CREW at ", snappedf(crew.global_position.distance_to(player.global_position), 0.1), " job ", crew.job)
+	player.global_position = house.room_point("hall", 0.5, 0.5, 0.1); await secs(4.0)
+	print("CREW follows: ", snappedf(crew.global_position.distance_to(player.global_position), 0.1), " m away")
+	var up: Vector3 = house.room_point("main bedroom", 0.5, 0.5, 0.1)
+	player.global_position = up
+	for w in 14:
+		await secs(1.0)
+		if crew.global_position.distance_to(up) < 4.0: break
+	var mp: RID = crew.agent.get_navigation_map()
+	var near: Vector3 = NavigationServer3D.map_get_closest_point(mp, up)
+	print("NAV stairs ", str(house.stair_a.round()), " -> ", str(house.stair_b.round()), "  upstairs point ", str(up.round()), " closest navmesh ", str(near.round()), " gap %.1f" % near.distance_to(up))
+	print("NAV path up: ", NavigationServer3D.map_get_path(mp, crew.global_position, up, true).size(), " points, link count ", NavigationServer3D.map_get_links(mp).size())
+	print("CREW upstairs with me: ", snappedf(crew.global_position.y, 0.1), " after following")
+	crew.order("search")
+	for b in 10:
+		await secs(3.0)
+		var rn: String = house.rooms[crew._room].name if crew._room >= 0 else "-"
+		var vd := 99.0
+		for v in victims: if v.state == "down": vd = minf(vd, v.global_position.distance_to(crew.global_position))
+		print("  crew %-8s room %-14s at %s  nearest down %.1f m  saved %d  reach %s path %d" % [crew.job, rn, str(crew.global_position.round()), vd, saved, str(crew.agent.is_target_reachable()), crew.agent.get_current_navigation_path().size()])
+		if saved > 0 and crew.job == "with": break
+	crew.order("up"); print("CREW pump ", pump_bar, " -> tip ", snappedf(player.bar, 0.1))
+	crew.order("down"); crew.order("down"); print("CREW pump ", pump_bar)
+	crew.order("with"); await secs(2.0); print("CREW back ", crew.job)
+	print("BODY work %.0f L/min air %.0f L (%.0f min) skin %.1f effort %.2f" % [player.work, player.air_l, player.air_l / maxf(player.work, 8.0), player.skin, player.effort])
+	get_tree().quit()
+
+
+## Pictures of the new nozzle dial, the radio list and the gauges.
+func hud_shots() -> void:
+	while state != "menu": await frames(1)
+	await start(0); _go(); await secs(1.2)
+	var p := player
+	p.global_position = house.room_point("living", 0.5, 0.6, 0.1)
+	p.crouch = 1.0
+	await secs(1.0)
+	p.turn_nozzle(1); p.turn_nozzle(1)
+	await secs(0.5)
+	print("HUD dial click ", Stream.click(p.pattern_t), " visible ", dial.visible, " alpha %.2f" % dial.modulate.a)
+	await snap("hud_dial")
+	for i in 22: p.turn_nozzle(1)
+	await secs(0.4)
+	print("HUD dial after sweep click ", Stream.click(p.pattern_t))
+	await snap("hud_fog")
+	_radio_menu(true)
+	await secs(0.5)
+	print("HUD radio open ", crew.open, " pick ", crew.pick)
+	await snap("hud_radio")
+	crew.pick = 1
+	await secs(0.4)
+	await snap("hud_radio2")
+	_radio_menu(false)
+	p.auto_fire = true
+	await secs(2.0)
+	print("HUD line %d/64  %.1f bar  %d L/min  push %d N  air %d L (%d min)" % [Stream.click(p.pattern_t), p.bar, p.lpm, p.push, p.air_l, p.air_l / maxf(p.work, 18.0)])
+	await snap("hud_gauges")

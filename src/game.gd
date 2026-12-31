@@ -44,6 +44,10 @@ var state := "boot"           # boot, menu, brief, play, paused, done
 var clock := 0.0
 var water_left := TANK
 var hydrant_on := false
+var pump_bar := 7.0            # what the operator is giving the line
+var relaxed := false           # steady nozzle, gentler air and heat, for an easier run
+var crew: Crew
+var dial: Dial
 var gas_on := false
 var fan_on := false
 var saved := 0
@@ -69,6 +73,7 @@ var wrist_view: SubViewport
 var cap3: Label3D
 var prompt3: Label3D
 var _cap_pos := Vector3.ZERO
+var _orders: Control
 
 
 func _ready() -> void:
@@ -158,10 +163,10 @@ func _boot() -> void:
 func _make_hud() -> void:
 	gauges = Gauges.new()
 	gauges.g = self
-	gauges.size = Vector2(330, 300)
+	gauges.size = Vector2(330, 344)
 	if vr:
 		wrist_view = SubViewport.new()
-		wrist_view.size = Vector2i(330, 300)
+		wrist_view.size = Vector2i(330, 344)
 		wrist_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		add_child(wrist_view)
 		wrist_view.add_child(gauges)
@@ -197,6 +202,15 @@ func _make_hud() -> void:
 		cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		cross.draw.connect(func(): cross.draw_circle(Vector2.ZERO, 2.5, Color(1, 1, 1, 0.55)))
 		hud.add_child(cross)
+		dial = Dial.new()
+		dial.g = self
+		hud.add_child(dial)
+		var orders := Control.new()
+		orders.set_anchors_preset(Control.PRESET_FULL_RECT)
+		orders.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		orders.draw.connect(_draw_orders.bind(orders))
+		hud.add_child(orders)
+		_orders = orders
 		hud.visible = false
 		var top := CanvasLayer.new()
 		top.layer = 9
@@ -231,7 +245,7 @@ func _apply_options() -> void:
 func _options() -> void:
 	_save()
 	_apply_options()
-	panel.options(quality, full, big_text, look, show_fps)
+	panel.options(quality, full, big_text, look, show_fps, relaxed)
 
 
 ## Name of a control, for whichever device was used last.
@@ -369,6 +383,38 @@ func build(m: Dictionary) -> void:
 	level.add_child(hose)
 	hose.setup(Vector3(street.pump_pos.x + 0.35, 0.55, street.pump_pos.z + 0.1))
 	player.hose = hose
+	pump_bar = 7.0
+	var nav := NavigationRegion3D.new()
+	var nm := NavigationMesh.new()
+	nm.agent_height = 1.5
+	nm.agent_radius = 0.26
+	nm.agent_max_climb = 0.32
+	nm.agent_max_slope = 50.0
+	nm.cell_size = 0.13
+	nm.cell_height = 0.08
+	nm.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+	nm.geometry_collision_mask = 1
+	nav.navigation_mesh = nm
+	level.add_child(nav)
+	var t0 := Time.get_ticks_msec()
+	var src := NavigationMeshSourceGeometryData3D.new()
+	for d in house.doors: d.body.collision_layer &= ~1 # doorways are ways through: the crew opens the door itself
+	NavigationServer3D.parse_source_geometry_data(nm, src, level)
+	for d in house.doors: d.body.collision_layer |= 1
+	NavigationServer3D.bake_from_source_geometry_data(nm, src)
+	nav.navigation_mesh = nm
+	if house.stair_a != Vector3.ZERO: # the flight itself is too tight to bake, so the route up is given directly
+		var link := NavigationLink3D.new()
+		link.start_position = house.stair_a
+		link.end_position = house.stair_b
+		link.bidirectional = true
+		link.navigation_layers = 1
+		nav.add_child(link)
+	if auto: print("NAV baked in %d ms, %d polys" % [Time.get_ticks_msec() - t0, nm.get_polygon_count()])
+	crew = Crew.new()
+	level.add_child(crew)
+	crew.setup(self, street.pump_pos + Vector3(0.4, -1.05, 1.4))
+	crew.radio.connect(func(t): say(t, 3.2))
 	if m.rain: _make_rain()
 	if m.locked:
 		for d in house.doors:
@@ -503,6 +549,9 @@ func _picked(id: String) -> void:
 			_options()
 		"o_fps":
 			show_fps = not show_fps
+			_options()
+		"o_real":
+			relaxed = not relaxed
 			_options()
 		"vol":
 			volume = fmod(volume + 0.25, 1.25)
@@ -673,6 +722,7 @@ func _load() -> void:
 		quality = clampi(int(d.get("quality", quality)), 0, 2)
 		full = d.get("full", true)
 		big_text = d.get("big_text", big_text)
+		relaxed = d.get("relaxed", false)
 		show_fps = d.get("fps", false)
 		look = clampf(float(d.get("look", 1.0)), 0.7, 1.4)
 		quick_hand = clampi(int(d.get("quick_hand", 1)), 0, 1)
@@ -682,7 +732,7 @@ func _load() -> void:
 func _save() -> void:
 	if auto: return
 	var f := FileAccess.open("user://save.json", FileAccess.WRITE)
-	if f: f.store_string(JSON.stringify({best = best, smooth = smooth_turn, volume = volume, quick = quick, quick_hand = quick_hand, quality = quality, full = full, big_text = big_text, fps = show_fps, look = look}))
+	if f: f.store_string(JSON.stringify({best = best, smooth = smooth_turn, volume = volume, quick = quick, quick_hand = quick_hand, quality = quality, full = full, big_text = big_text, fps = show_fps, look = look, relaxed = relaxed}))
 
 
 # ------------------------------------------------------------------ events
@@ -749,9 +799,11 @@ func station_done(id: String) -> void:
 			_supply_line()
 			say("Hydrant's on. You have all the water you want.", 3.5)
 		"air":
+			player.air_l = Player.BOTTLE
 			player.air = 1.0
+			player.effort = maxf(0.0, player.effort - 0.45)
 			sfx.play_at("click", street.tool_pos, 4.0)
-			say("Fresh bottle. About seven minutes of air.", 3.0)
+			say("Fresh bottle on. Thirty minutes rated, half that working.", 3.5)
 		"gas":
 			gas_on = false
 			sfx.play_at("valve", house.gas_valve(), 2.0)
@@ -804,6 +856,7 @@ func _process(dt: float) -> void:
 				panel.place(player.head, 1.75, -0.55 if state == "menu" else 0.0)
 	if not vr:
 		gauges.queue_redraw()
+		if _orders: _orders.queue_redraw()
 		if show_fps: _fps.text = "%d fps" % Engine.get_frames_per_second()
 	if not vr and quality == 0: _hold_speed(dt)
 	if state == "play": _play(dt)
@@ -850,6 +903,16 @@ func _input(e: InputEvent) -> void:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if vr: return
+	if e is InputEventJoypadButton and e.pressed and crew and crew.open:
+		if e.button_index in [JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_UP]:
+			crew.pick = posmod(crew.pick + (1 if e.button_index == JOY_BUTTON_DPAD_DOWN else -1), Crew.ORDERS.size())
+			sfx.play_ui("click", -16.0)
+			get_viewport().set_input_as_handled()
+			return
+		if e.button_index == JOY_BUTTON_A:
+			_order_pick()
+			get_viewport().set_input_as_handled()
+			return
 	if e is InputEventJoypadButton and e.pressed:
 		if e.button_index == JOY_BUTTON_START:
 			if state == "play": pause()
@@ -859,9 +922,44 @@ func _unhandled_input(e: InputEvent) -> void:
 		full = not full
 		_save()
 		_apply_options()
+	if state == "play" and crew:
+		var want := Input.is_physical_key_pressed(KEY_TAB) or Input.is_joy_button_pressed(pad_id, JOY_BUTTON_RIGHT_STICK)
+		if want != crew.open: _radio_menu(want)
+	if crew and crew.open and e is InputEventKey and e.pressed and not e.echo:
+		if e.physical_keycode >= KEY_1 and e.physical_keycode < KEY_1 + Crew.ORDERS.size():
+			crew.pick = e.physical_keycode - KEY_1
+			_order_pick()
+			return
 	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_ESCAPE:
 		if state == "play": pause()
 		elif state == "paused": _resume()
+
+
+## Hold to open the order list; let go, or choose, to send it.
+func _radio_menu(on: bool) -> void:
+	crew.open = on
+	player.radio_open = on
+	if on: sfx.play_ui("radio", -16.0)
+
+
+func _order_pick() -> void:
+	crew.order(Crew.ORDERS[crew.pick].id)
+	_radio_menu(false)
+
+
+## The radio order list, drawn only while it is held open.
+func _draw_orders(c: Control) -> void:
+	if crew == null or not crew.open: return
+	var f := ThemeDB.fallback_font
+	var w := 420.0
+	var o := Vector2(40, c.size.y * 0.5 - Crew.ORDERS.size() * 21)
+	c.draw_rect(Rect2(o - Vector2(14, 34), Vector2(w, Crew.ORDERS.size() * 42 + 48)), Color(0.02, 0.025, 0.03, 0.88))
+	c.draw_string(f, o - Vector2(0, 8), "RADIO", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.86, 0.9, 0.15))
+	for i in Crew.ORDERS.size():
+		var sel := i == crew.pick
+		var y: float = o.y + 34 + i * 42
+		if sel: c.draw_rect(Rect2(o.x - 8, y - 22, w - 12, 34), Color(0.86, 0.9, 0.15, 0.22))
+		c.draw_string(f, Vector2(o.x, y), "%d  %s" % [i + 1, Crew.ORDERS[i].label], HORIZONTAL_ALIGNMENT_LEFT, -1, 25, Color.WHITE if sel else Color(0.75, 0.78, 0.8))
 
 
 func _notification(w: int) -> void:
@@ -886,6 +984,7 @@ func _play(dt: float) -> void:
 		once("bd", "Backdraft! Get low and get water on it.", 3.5, true)
 	_flame_prev = sim.flame_total
 	_coach()
+	if crew and crew.job == "with" and sim.megawatts > 7.0: once("mw", "This is more than two lines can hold. Think about where you stop it.", 4.0)
 	var out := sim.burn_cells <= 2 and sim.hot_cells < maxi(30, _peak / 14) and not gas_on
 	_out = _out + step if out else 0.0
 	if out and _out > 1.0 and _inside() > 0: once("fo", "Fire's out. Finish the search.")
@@ -921,7 +1020,7 @@ func _sound(dt: float) -> void:
 	var vis := state == "play"
 	sfx.level("water", p.flow * 0.55 if vis else 0.0, dt)
 	sfx.level("steam", clampf(p.here.w * 0.8, 0.0, 0.6) + fx.hiss * 0.3 if vis else 0.0, dt)
-	sfx.level("breath", (0.22 + 0.35 * clampf(p.heat, 0, 1)) if vis and (p.inside or p.here.s > 0.05) else 0.0, dt)
+	sfx.level("breath", clampf(p.work / 45.0, 0.2, 0.9) if vis and (p.inside or p.here.s > 0.05) else 0.0, dt)
 	sfx.level("low_air", 0.2 if vis and p.air < 0.25 else 0.0, dt)
 	sfx.level("rain", (0.12 if p.inside else 0.4) if mission.get("rain", false) else 0.0, dt)
 	sfx.level("siren", clampf(1.0 - clock / 4.0, 0.0, 1.0) * 0.10 if vis else 0.0, dt)

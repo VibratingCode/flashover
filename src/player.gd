@@ -25,6 +25,14 @@ var hp := 1.0
 var air := 1.0
 var heat := 0.0
 var inside := false
+var radio_open := false
+var work := 0.5                 # how hard you are breathing, litres a minute
+var effort := 0.0               # 0 rested, 1 spent
+var skin := 37.0                # under the gear, degrees
+var burns := 0.0
+var cohb := 0.004               # a little carbon monoxide to start with, as anyone has
+const BOTTLE := 1800.0          # litres of free air in a 6.8 litre, 300 bar cylinder
+var air_l := BOTTLE
 var carrying: Victim = null
 var here := {t = 20.0, s = 0.0, burn = 0.0, ts = 20.0, l = 0.0, o = 1.0, g = 0.0, w = 0.0}
 
@@ -32,6 +40,16 @@ var here := {t = 20.0, s = 0.0, burn = 0.0, ts = 20.0, l = 0.0, o = 1.0, g = 0.0
 var pattern := 0.0              # 0 straight, 1 fog
 var pattern_t := 0.0
 var flow := 0.0
+var bar := 0.0                  # pressure at the tip
+var lpm := 0.0                  # litres a minute
+var push := 0.0                 # nozzle reaction, newtons
+var _wide := 1.0                # where the quick switch opens to
+var _base := -1.0               # setting to go back to when LT is let go
+var _sweep := 0.0
+var _held_t := 0.0
+var _ax := [0.0, 0.0]           # headset: how long the pattern button has been down
+var _ax_dir := 1.0
+var _wheel_ms := 0
 var nozzle: Node3D
 var nozzle_owner := -1          # hand index, -1 on the ground
 var hose: HoseLine
@@ -64,7 +82,6 @@ var _swing := 0.0
 var mouse_look := true
 var pad_crouch := false
 var pad_run := false
-var _lt := false
 
 const LOW_EYE := 0.75           # eye height after the crouch button
 var drop := 0.0                 # headset: how far the button has lowered the player
@@ -341,7 +358,8 @@ func _physics_process(dt: float) -> void:
 	if hh < 1.15: sp = 1.05
 	elif run and not carrying: sp = 2.9
 	if carrying: sp *= 0.72
-	if nozzle_owner >= 0 and flow > 0.4: sp *= 0.7
+	if nozzle_owner >= 0: sp *= 1.0 - 0.36 * clampf(push / 284.0, 0.0, 1.2)
+	sp *= 1.0 - 0.3 * effort
 	if hp < 0.35: sp *= 0.8
 	var v := dir * sp
 	if hose and (nozzle_owner >= 0 or slung) and hose.length >= HoseLine.MAX_LEN - 0.2:
@@ -423,7 +441,12 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventJoypadButton and e.pressed: _pad_button(e.button_index)
 	if e is InputEventMouseButton and e.pressed:
 		if e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_RIGHT] and tool == "nozzle":
-			pattern_t = 1.0 if (pattern_t < 0.5 if e.button_index == MOUSE_BUTTON_RIGHT else e.button_index == MOUSE_BUTTON_WHEEL_UP) else 0.0
+			if e.button_index == MOUSE_BUTTON_RIGHT: _snap_pattern()
+			else: # one click a notch, more when the wheel is spun
+				var ms := Time.get_ticks_msec()
+				var fast := 4 if ms - _wheel_ms < 45 else (2 if ms - _wheel_ms < 90 else 1)
+				_wheel_ms = ms
+				turn_nozzle(fast if e.button_index == MOUSE_BUTTON_WHEEL_UP else -fast)
 	if e is InputEventKey and e.pressed and not e.echo:
 		match e.physical_keycode:
 			KEY_1: _desk_tool("nozzle")
@@ -431,18 +454,23 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_3: _desk_tool("tic")
 			KEY_F: lamp = not lamp
 			KEY_E: _desk_use()
+			KEY_R: if tool == "nozzle": turn_nozzle(1)
+			KEY_Q: if tool == "nozzle": turn_nozzle(-1)
 
 
 func _pad_button(b: int) -> void:
 	match b:
 		JOY_BUTTON_A: _desk_use()
 		JOY_BUTTON_B: pad_crouch = not pad_crouch
-		JOY_BUTTON_X: if tool == "nozzle": pattern_t = 1.0 - pattern_t
+		JOY_BUTTON_X: if tool == "nozzle": _snap_pattern()
 		JOY_BUTTON_Y: lamp = not lamp
 		JOY_BUTTON_LEFT_STICK: pad_run = true
 		JOY_BUTTON_RIGHT_SHOULDER: _cycle(1)
 		JOY_BUTTON_LEFT_SHOULDER: _cycle(-1)
-		JOY_BUTTON_DPAD_UP: _desk_tool("nozzle")
+		JOY_BUTTON_DPAD_UP:
+			if tool == "nozzle" and nozzle_owner >= 0: turn_nozzle(1)
+			else: _desk_tool("nozzle")
+		JOY_BUTTON_DPAD_DOWN: if tool == "nozzle": turn_nozzle(-1)
 		JOY_BUTTON_DPAD_RIGHT: _desk_tool("axe")
 		JOY_BUTTON_DPAD_LEFT: _desk_tool("tic")
 
@@ -492,9 +520,20 @@ func _desk_hands(dt: float) -> void:
 		rs *= rs.length() * g.look * dt # gentle near the centre for aiming
 		yaw -= rs.x * 3.4
 		pitch = clampf(pitch - rs.y * 2.3, -1.45, 1.45)
-		var lt := Input.get_joy_axis(g.pad_id, JOY_AXIS_TRIGGER_LEFT) > 0.4
-		if lt != _lt and tool == "nozzle": pattern_t = 1.0 if lt else 0.0
-		_lt = lt
+		if tool == "nozzle":
+			# LT opens the cone as far as it is squeezed, and lets it spring back
+			var lt := clampf((Input.get_joy_axis(g.pad_id, JOY_AXIS_TRIGGER_LEFT) - 0.06) / 0.86, 0.0, 1.0)
+			if lt > 0.0:
+				if _base < 0.0: _base = pattern_t
+				pattern_t = Stream.snap(lerpf(_base, 1.0, lt))
+			elif _base >= 0.0:
+				pattern_t = _base
+				_base = -1.0
+			# held keys and D-pad sweep through the clicks
+			var up := Input.is_physical_key_pressed(KEY_R) or Input.is_joy_button_pressed(g.pad_id, JOY_BUTTON_DPAD_UP)
+			var dn := Input.is_physical_key_pressed(KEY_Q) or Input.is_joy_button_pressed(g.pad_id, JOY_BUTTON_DPAD_DOWN)
+			_held_t = _held_t + dt if up != dn and not (g.crew and g.crew.open) else 0.0
+			if _held_t > 0.28: _sweep_nozzle(dt * (30.0 if up else -30.0))
 	head.rotation = Vector3(pitch, yaw, 0)
 	if _shake > 0.0: head.rotation += Vector3(randf() - 0.5, randf() - 0.5, randf() - 0.5) * _shake * 0.05
 	var hb := head.transform.basis
@@ -630,6 +669,10 @@ func _tools(dt: float) -> void:
 	if vr: _vr_hands(dt)
 	else: _desk_prompt(dt)
 	_axe_cool -= dt
+	var hyd := Stream.solve(g.pump_bar if g.water_left > 0.0 else 0.0, nozzle.global_position.y - 0.6, hose.bends if hose else 0, maxf(flow, 0.02))
+	bar = hyd.x
+	lpm = hyd.y if flow > 0.04 else 0.0
+	push = Stream.reaction(lpm, bar, pattern)
 	# nozzle in hand
 	if nozzle_owner >= 0:
 		var i := nozzle_owner
@@ -644,6 +687,10 @@ func _tools(dt: float) -> void:
 			elif flow > 0.4 and not g.quick: # one-handed, the reaction pushes the tip around
 				var k := flow * 0.07
 				t.basis = t.basis * Basis.from_euler(Vector3(k + sin(Time.get_ticks_msec() * 0.007) * k * 0.5, sin(Time.get_ticks_msec() * 0.0043) * k, 0))
+		if not vr and not g.relaxed and push > 20.0: # it wants to climb and wander; kneeling steadies it
+			var sw := push / 284.0 * lerpf(1.0, 0.4, crouch)
+			var tm := Time.get_ticks_msec() * 0.001
+			t.basis = t.basis * Basis.from_euler(Vector3(sw * (0.008 + 0.007 * sin(tm * 5.3) * sin(tm * 2.1)), sw * 0.010 * sin(tm * 3.1) * sin(tm * 1.7 + 1.0), 0))
 		nozzle.global_transform = t
 		var want: float = trig[i] if g.water_left > 0.0 else 0.0
 		flow = move_toward(flow, want, dt * 5.0)
@@ -651,7 +698,8 @@ func _tools(dt: float) -> void:
 	else: flow = move_toward(flow, 0.0, dt * 6.0)
 	if slung and vr and not g.quick: _drop_nozzle()
 	var tipv := nozzle.global_transform * Vector3(0, 0.07, -0.25)
-	g.fx.set_water(tipv, -nozzle.global_basis.z, flow, pattern)
+	g.fx.set_water(tipv, -nozzle.global_basis.z, flow, pattern, maxf(bar, 0.5))
+	g.sim.jet = [tipv, -nozzle.global_basis.z, 0.3 + 0.35 * pattern, Stream.draught(pattern) * flow * sqrt(bar / 7.0)] if flow > 0.1 else []
 	# axe: follows the hand, or hangs on the belt
 	var yb := Basis(Vector3.UP, _head_yaw())
 	var belt := Vector3(head.global_position.x, lerpf(global_position.y, head.global_position.y, 0.56), head.global_position.z)
@@ -702,11 +750,17 @@ func _vr_hands(dt: float) -> void:
 		var down := _pressed("grip%d" % i, grip[i] > 0.6)
 		var c = ctl[i]
 		if _pressed("a%d" % i, c.is_button_pressed("ax_button")):
-			if held[i] == "nozzle":
-				pattern_t = 1.0 - pattern_t
-				g.sfx.play_ui("click", -8.0)
-			else:
-				lamp = not lamp
+			if held[i] != "nozzle": lamp = not lamp
+		if held[i] == "nozzle": # tap switches, hold turns it click by click, the other way each time
+			if c.is_button_pressed("ax_button"):
+				_ax[i] += dt
+				if _ax[i] > 0.3: _sweep_nozzle(dt * 26.0 * _ax_dir)
+			elif _ax[i] > 0.0:
+				if _ax[i] <= 0.3: _snap_pattern()
+				else: _ax_dir = -_ax_dir
+				_ax[i] = 0.0
+				if pattern_t <= 0.0: _ax_dir = 1.0
+				elif pattern_t >= 1.0: _ax_dir = -1.0
 		if grip[i] < 0.35 and held[i] != "" and not (g.quick and i == g.quick_hand):
 			if held[i] == "nozzle": _drop_vr(i)
 			held[i] = ""
@@ -945,36 +999,77 @@ func _desk_prompt(dt: float) -> void:
 
 # ------------------------------------------------------------------ water
 
+func turn_nozzle(d: int) -> void:
+	var was := pattern_t
+	pattern_t = Stream.snap(pattern_t + float(d) / (Stream.STEPS - 1))
+	if pattern_t == was: return
+	if pattern_t > 0.0: _wide = pattern_t
+	g.sfx.play_ui("click", -20.0)
+	_buzz(maxi(nozzle_owner, 0) if vr else 1, 0.25, 0.02)
+
+
+func _sweep_nozzle(clicks: float) -> void:
+	_sweep += clicks
+	var n := int(_sweep)
+	if n == 0: return
+	_sweep -= n
+	turn_nozzle(n)
+
+
+## Straight stream, or back to the last fog setting.
+func _snap_pattern() -> void:
+	if pattern_t > 0.0:
+		_wide = pattern_t
+		pattern_t = 0.0
+	else: pattern_t = _wide if _wide > 0.15 else 1.0
+	g.sfx.play_ui("click", -14.0)
+
+
+## Parcels of water flown through the real room. Droplets boil at a rate set by their size and the gas around them,
+## and take exactly that heat out of it. What is left wets whatever it hits.
 func _spray(secs: float) -> void:
-	g.use_water(flow * 7.6 * secs)
-	if g.water_left <= 0.0: return
+	g.use_water(lpm / 60.0 * secs)
+	if g.water_left <= 0.0 or lpm < 5.0: return
 	var p := nozzle.global_transform * Vector3(0, 0.07, -0.25)
 	var z := -nozzle.global_basis.z
-	var x := z.cross(Vector3.UP).normalized()
+	var x := z.cross(Vector3.UP if absf(z.y) < 0.98 else Vector3.RIGHT).normalized()
 	var y := x.cross(z)
-	var n := 3 if pattern > 0.5 else 1
+	var n := 1 + int(pattern * 5.0)
+	var tn := tan(Stream.half(pattern))
+	var sp := Stream.speed(pattern, bar)
+	var dr := Stream.drag(pattern)
 	var space := get_world_3d().direct_space_state
+	var turn := randf() * TAU
 	for k in n:
-		var a := randf() * TAU
-		var r := lerpf(0.02, 0.34 * sqrt(randf()), pattern)
-		var v := (z + (x * cos(a) + y * sin(a)) * r).normalized() * lerpf(19.0, 9.5, pattern)
+		var a := turn + TAU * k / n
+		var r := tn * sqrt((k + randf()) / n)
+		var v := (z + (x * cos(a) + y * sin(a)) * r).normalized() * sp
 		var q := p
-		var st := 0.055
-		for i in int(lerpf(17, 11, pattern)):
+		var kg := lpm / 60.0 / n    # kilograms a second in this parcel
+		for i in 24:
+			var st := clampf(0.9 / maxf(v.length(), 0.1), 0.02, 0.09)
 			var nx := q + v * st
 			v.y -= 9.8 * st
-			v *= 1.0 - lerpf(0.12, 1.5, pattern) * st
+			v /= 1.0 + dr * v.length() * st
 			var rq := PhysicsRayQueryParameters3D.create(q, nx, 1 | 4)
 			rq.exclude = [get_rid()]
 			var hit := space.intersect_ray(rq)
 			if hit:
 				var there: Dictionary = g.sim.sample(hit.position + hit.normal * 0.1)
-				g.fx.sizzle(hit.position + hit.normal * 0.1, clampf((maxf(there.t, there.ts) - 110.0) / 260.0, 0.0, 1.0) * flow)
-				g.sim.deposit(hit.position + hit.normal * 0.08, secs, lerpf(0.9, 0.95, pattern), lerpf(7.2, 2.6, pattern) * flow, lerpf(1.6, 1.4, pattern) * flow)
+				g.fx.sizzle(hit.position + hit.normal * 0.1, clampf((maxf(there.t, there.ts) - 110.0) / 260.0, 0.0, 1.0) * clampf(kg * n / 7.9, 0.0, 1.2))
+				# half of what lands runs off; the splash throws up droplets of its own
+				g.sim.deposit(hit.position + hit.normal * 0.08, secs, lerpf(0.85, 1.5, pattern), kg * 0.93, lerpf(2.2, 1.0, pattern) * kg * n / 7.9)
 				break
 			q = nx
-			if i % 3 == 1: g.sim.deposit(q, secs, lerpf(0.45, 0.85, pattern), lerpf(0.5, 0.35, pattern) * flow, lerpf(0.9, 3.2, pattern) * flow)
-			if q.y < 0.0: break
+			var gas: Dictionary = g.sim.sample(q)
+			var out: float = minf(kg, kg * Stream.boil(pattern, bar, gas.t) * st * 2.0)
+			if gas.t > 70.0 and i % 2 == 0:
+				var wide: float = clampf(q.distance_to(p) * tn * 0.8 + 0.3, 0.45, 2.4)
+				var cap_kj: float = 353.0 / (gas.t + 273.0) * 1.1 * 1.675 * wide * wide * wide # heat held per degree
+				var rate: float = minf(out * Stream.LATENT / (cap_kj * maxf(gas.t - 60.0, 20.0)), 12.0)
+				g.sim.deposit(q, secs, wide, 0.0, rate)
+				kg -= rate * cap_kj * (gas.t - 60.0) / Stream.LATENT
+			if q.y < 0.0 or kg < 0.01: break
 
 
 # ------------------------------------------------------------------ body
@@ -985,29 +1080,45 @@ func _vitals(dt: float) -> void:
 	var feet: Dictionary = g.sim.sample(global_position + Vector3(0, 0.4, 0))
 	inside = g.house.room_at(global_position + Vector3(0, 0.3, 0)) >= 0
 	var on_air: bool = inside or here.s > 0.04
-	if on_air: air = maxf(0.0, air - dt / 460.0 * (1.0 + (0.9 if carrying else 0.0) + (0.5 if Vector2(velocity.x, velocity.z).length() > 2.0 else 0.0) + heat * 0.5))
-	var tt: float = lerpf(maxf(here.t, feet.t), (here.t + feet.t) * 0.5, 0.4) + minf(here.l, 2.5) * 55.0
-	if tt > 95.0: heat += pow(clampf((tt - 80.0) / 420.0, 0.0, 2.2), 1.35) * 0.062 * (0.6 if flow > 0.4 and pattern > 0.5 else 1.0) * dt
-	else: heat -= 0.07 * dt
-	heat = clampf(heat, 0.0, 1.25)
-	var hurt := 0.0
-	if heat > 1.0: hurt += 0.03 + (heat - 1.0) * 0.3
-	if on_air and air <= 0.0: hurt += 0.035 + here.s * 0.05
-	if hurt > 0.0:
-		hp -= hurt * dt
-		if vr and randf() < 0.25: _buzz(randi() % 2, 0.5, 0.05)
-	elif heat < 0.6: hp = minf(1.0, hp + 0.006 * dt)
+	var easy: bool = g.relaxed
+	# how hard the body is working, in litres of air a minute: standing, walking, hauling, hose in hand
+	var speed := Vector2(velocity.x, velocity.z).length()
+	var want := 24.0 + speed * 20.0 + (40.0 if carrying else 0.0) + (12.0 if flow > 0.3 else 0.0) + (16.0 if crouch > 0.5 and speed > 0.3 else 0.0) + effort * 35.0 + heat * 30.0
+	work = lerpf(work, want, minf(1.0, dt * 0.5))
+	if on_air:
+		air_l = maxf(0.0, air_l - work / 60.0 * dt * (0.75 if easy else 1.0))
+		air = air_l / BOTTLE
+	# heat: the gear holds it off for a while, then your skin climbs and burns
+	var tt: float = lerpf(maxf(here.t, feet.t), (here.t + feet.t) * 0.5, 0.4)
+	var rad: float = minf(here.l, 3.0) * 7.0 + minf(here.burn * 4.0, 2.0) * 6.0        # kW/m2 of radiant heat
+	var kw: float = (tt - skin) * 0.021 + rad * 0.68
+	if flow > 0.3 and pattern > 0.35: kw *= 1.0 - 0.3 * pattern                        # a fog curtain in front of you
+	if crouch > 0.5 or (vr and drop > 0.3): kw *= 0.78
+	skin += (kw * (0.55 if easy else 1.0) - (skin - 36.8) * 0.75) * dt * 0.42
+	skin = clampf(skin, 36.0, 90.0)
+	heat = clampf((skin - 37.0) / 7.0, 0.0, 1.4)                                       # 44 C is where skin starts to hurt
+	if skin > 44.0: burns += pow(skin - 43.0, 2.0) * 0.0023 * dt
+	# effort builds while you work hard or cook, and clears when you stop
+	effort = clampf(effort + (work - 26.0) * 0.0013 * dt + maxf(skin - 39.0, 0.0) * 0.004 * dt - (0.03 if work < 20.0 else 0.0) * dt, 0.0, 1.0)
+	# the mask is good, but a bad seal under exertion lets a little in, and none once the bottle is dry
+	var leak: float = (0.015 if air_l > 0.0 else 1.0) * (1.0 + effort)
+	cohb += 3.317e-7 * pow(here.co * 10000.0 * leak, 1.036) * work * (dt / 60.0)
+	var hurt := burns + clampf(cohb / 0.4, 0.0, 1.0)
+	if on_air and air_l <= 0.0: hurt += clampf(here.s, 0.1, 1.0) * dt * 0.09 + 0.02 * dt
+	hp = clampf(1.0 - hurt, 0.0, 1.0)
+	if hp < 0.75 and vr and randf() < 0.25: _buzz(randi() % 2, 0.5, 0.05)
 	if hp <= 0.0:
 		hp = 0.0
-		died.emit("You ran out of air." if air <= 0.0 and heat < 1.0 else "The heat brought you down.")
+		died.emit("Your air ran out." if air_l <= 0.0 and burns < 0.5 else ("The smoke got past your mask." if cohb > 0.3 else "The heat brought you down."))
 
 
 func blast(from: Vector3, power: float) -> void:
 	var d := head.global_position.distance_to(from)
 	var k := clampf(1.0 - d / 9.0, 0.0, 1.0) * power
 	if g.house.room_at(from) != g.house.room_at(global_position): k *= 0.45
-	hp -= k * 0.75
-	heat += k * 0.6
+	burns += k * 0.75
+	skin += k * 14.0
+	hp = clampf(hp - k * 0.75, 0.0, 1.0)
 	_shake = maxf(_shake, 1.5 * clampf(1.0 - d / 30.0, 0.0, 1.0))
 	_buzz(0, 1.0, 0.4); _buzz(1, 1.0, 0.4)
 	if hp <= 0.0: died.emit("You were caught in the blast.")

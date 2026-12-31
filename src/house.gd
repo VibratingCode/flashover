@@ -22,6 +22,8 @@ var floors := 1
 var power_on := true
 var ceil_heat := PackedFloat32Array()
 var vents := 0
+var stair_a := Vector3.ZERO  # foot and head of the flight, for the crew's route upstairs
+var stair_b := Vector3.ZERO
 var _tick := 0.0
 var hold_ceiling := false # no burn-through while the fire is being aged before arrival
 
@@ -370,6 +372,8 @@ func _stairs(st: Rect2) -> void:
 	s.position = Vector3((x0 + x1) * 0.5, FH * 0.5 + 0.02, origin.z + st.get_center().y) - Vector3(0, cos(ang), -sin(ang)) * 0.1 * Vector3(1, 1, -1)
 	body.add_child(s)
 	_solid(Vector3(x0 - 0.05, 0, origin.z + st.position.y), Vector3(x0 + 0.03, FH - 0.3, origin.z + st.position.y + st.size.y * 0.7))
+	stair_a = Vector3((x0 + x1) * 0.5, 0.06, origin.z + st.end.y + 0.55)
+	stair_b = Vector3((x0 + x1) * 0.5, FH + 0.06, origin.z + st.position.y - 0.55)
 	var rail := bat("room_landing")
 	var rx := origin.x + st.position.x
 	for i in 28:

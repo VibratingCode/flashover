@@ -7,6 +7,7 @@ const MAX_LEN := 42.0
 var trail: PackedVector3Array = []
 var start := Vector3.ZERO
 var length := 0.0
+var bends := 0                  # sharp corners, each costing a little pressure
 var world: World3D
 var _last := Vector3.INF
 
@@ -63,7 +64,10 @@ func _draw(tip: Vector3) -> void:
 	var pts := trail.duplicate()
 	pts.append(tip)
 	length = 0.0
-	for i in range(1, pts.size()): length += pts[i].distance_to(pts[i - 1])
+	bends = 0
+	for i in range(1, pts.size()):
+		length += pts[i].distance_to(pts[i - 1])
+		if i < pts.size() - 1 and (pts[i] - pts[i - 1]).normalized().dot((pts[i + 1] - pts[i]).normalized()) < 0.35: bends += 1
 	var n := 0
 	var prev := pts[0]
 	var cap := multimesh.instance_count

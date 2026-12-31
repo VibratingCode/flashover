@@ -256,14 +256,15 @@ func access(quick: bool, hand: int, smooth: bool) -> void:
 	show_panel()
 
 
-func options(quality: int, full: bool, big: bool, look: float, fps: bool) -> void:
+func options(quality: int, full: bool, big: bool, look: float, fps: bool, relaxed := false) -> void:
 	_begin()
 	label(box, "Options", 48, Color.WHITE)
 	for r in [["Graphics: " + ["handheld", "balanced", "high"][quality], "o_quality", "Handheld draws fewer pixels and thinner smoke, for the ROG Ally and laptops without a graphics card."],
 		["Screen: " + ("full" if full else "window"), "o_full", "F11 switches too."],
 		["Text: " + ("large" if big else "normal"), "o_text", "Gauges, radio captions and prompts."],
 		["Stick look: " + ("slow" if look < 0.9 else ("fast" if look > 1.2 else "normal")), "o_look", "How fast the right stick turns you."],
-		["Frame rate: " + ("shown" if fps else "hidden"), "o_fps", "A counter in the top left corner."]]:
+		["Frame rate: " + ("shown" if fps else "hidden"), "o_fps", "A counter in the top left corner."],
+		["Realism: " + ("relaxed" if relaxed else "full"), "o_real", "Full gives you real nozzle reaction, air use and heat. Relaxed steadies the nozzle and is kinder to you."]]:
 		var row := _row(28)
 		var b := button(row, r[0], r[1])
 		b.custom_minimum_size = Vector2(330, 74)
@@ -286,11 +287,14 @@ func help(quick := false, gamepad := false) -> void:
 	g.add_theme_constant_override("v_separation", 11)
 	box.add_child(g)
 	var rows := [["Left stick", "Walk. Click the stick to hurry."], ["Right stick", "Turn"], ["B or Y", "Crouch, press again to stand. Or crouch for real: the air is cooler down low."], ["Grip", "Grab the nozzle, the axe (right hip), the thermal camera (left hip), a door or a person. One squeeze opens or shuts a door."],
-		["Trigger", "Open the nozzle. Hold the barrel with the other hand to steady it."], ["A or X", "Nozzle in hand: straight stream or fog. Empty hand: helmet lamp."], ["Swing the axe", "Force locked doors, take out windows."], ["Menu button", "Pause"]] if vr else [
-		["W A S D, Shift", "Walk, hurry"], ["Ctrl or C", "Crawl. Cleaner, cooler air is near the floor."], ["Left mouse", "Open the nozzle, or swing the axe"], ["Right mouse, wheel", "Straight stream or fog"], ["1  2  3", "Nozzle, axe, thermal camera"], ["E", "Doors, lift or set down a person. Hold for hydrant, air, gas, fan."], ["F", "Helmet lamp"], ["Esc", "Pause"]]
+		["Trigger", "Open the nozzle. Hold the barrel with the other hand to steady it."], ["A or X", "Nozzle: tap to snap straight, hold to turn the spray click by click. Empty hand: helmet lamp."], ["Swing the axe", "Force locked doors, take out windows."], ["Menu button", "Pause"]] if vr else [
+		["W A S D, Shift", "Walk, hurry"], ["Ctrl or C", "Crawl. Cleaner, cooler air is near the floor."], ["Left mouse", "Open the nozzle, or swing the axe"], ["Mouse wheel, Q R", "Open or close the spray, 64 settings"], ["Right mouse", "Snap: straight stream, or back to your fog setting"], ["1  2  3", "Nozzle, axe, thermal camera"], ["Tab", "Radio orders to your partner and the pump"], ["E", "Doors, lift or set down a person. Hold for hydrant, air, gas, fan."], ["F", "Helmet lamp"], ["Esc", "Pause"]]
 	if gamepad and not vr:
-		rows = [["Left stick", "Walk. Click it to hurry."], ["Right stick", "Look and aim"], ["RT", "Open the nozzle, or swing the axe. Hold to keep swinging."], ["LT or X", "Fog instead of a straight stream: hold LT, or switch with X."],
-			["LB  RB", "Swap tools. D-pad: up hose, right axe, left thermal camera."], ["A", "Doors, lift or set down a person. Hold for hydrant, air, gas, fan."], ["B", "Crouch and stand up. Cleaner, cooler air is near the floor."], ["Y", "Helmet lamp"], ["Menu", "Pause"]]
+		rows = [["Left stick", "Walk. Click it to hurry."], ["Right stick", "Look and aim"], ["RT", "Open the nozzle, or swing the axe. Hold to keep swinging."], ["LT", "Opens the spray as far as you squeeze it, and springs back."],
+			["D-pad up/down", "Open or close the spray one click, 64 settings. Hold to sweep."],
+			["X", "Snap: straight stream, or back to your fog setting."],
+			["LB  RB", "Swap tools. D-pad left/right: axe, thermal camera."],
+			["Click right stick", "Radio orders to your partner and the pump."], ["A", "Doors, lift or set down a person. Hold for hydrant, air, gas, fan."], ["B", "Crouch and stand up. Cleaner, cooler air is near the floor."], ["Y", "Helmet lamp"], ["Menu", "Pause"]]
 	if vr and quick:
 		rows[1] = ["Right stick", "Left or right turns. Flick up or down to swap tools: hose, axe, camera, hands."]
 		rows[3] = ["Grip", "Use what you are looking at: doors, people, valves. Squeeze once, no holding."]
