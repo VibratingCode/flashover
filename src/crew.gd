@@ -262,7 +262,7 @@ func _walk(dt: float) -> void:
 	_step += sp * dt
 	if _step > 0.8:
 		_step = 0.0
-		g.sfx.play_at("step%d" % (randi() % 4), global_position, -16.0)
+		g.sfx.play_at("step", global_position, -16.0)
 	# nothing gained in a while: try somewhere else
 	if global_position.distance_to(_stuck_at) > 0.9:
 		_stuck_at = global_position

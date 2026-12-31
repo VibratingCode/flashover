@@ -46,6 +46,7 @@ var goal := "both"       ## what this call is: "both", "fire" or "rescue"
 var limit := 0.0         ## a hard clock on the call, in seconds; 0 is none
 var collapse := 0.0      ## seconds left to get out once the building is lost; 0 until then
 var collapse_secs := 30.0
+var _occl_t := 0.0
 var involved := 0.0      ## 0 to 1, how far gone the structure is
 var water_left := TANK
 var tank_size := TANK
@@ -301,7 +302,7 @@ func urgent(t: String, secs := 4.5) -> void:
 	_radio.clear()
 	_show_cap(t)
 	_cap_t = secs
-	sfx.play_ui("radio", -8.0)
+	sfx.play_radio("radio_on", -13.0)
 
 
 ## Radio traffic (queued) or a quick note (shown at once).
@@ -333,7 +334,6 @@ func _captions(dt: float) -> void:
 			var r: Array = _radio.pop_front()
 			_show_cap(r[0])
 			_cap_t = r[1]
-			sfx.play_ui("radio", -11.0)
 		else: _show_cap("")
 	var pr: String = player.prompt if state == "play" else ""
 	if vr:
@@ -814,12 +814,14 @@ func _structure(step: float) -> void:
 		if collapse <= 0.0:
 			for v in victims:
 				if v.state in ["down", "carried"] and not player.carrying == v: v.hp = 0.0
+			sfx.play_at("collapse", house.origin + Vector3(house.size.x * 0.5, 1.5, house.size.y * 0.5), 4.0)
+			sfx.deafen(1.0)
 			if player.inside: finish("down", "The building came down on top of you.")
 			else: finish("lost")
 		return
 	if involved >= 1.0 and sim.burn_cells > 110:
 		collapse = collapse_secs
-		sfx.play_ui("evac", -3.0)
+		sfx.play_at("evac", street.truck_xf.origin + Vector3(0, 2.4, 0), 3.0)
 		say("Command to all crews: the building is fully involved. Evacuation tones. You have %d seconds." % int(collapse_secs), 7.0)
 	elif involved > 0.72:
 		once("losing", "We're losing this building. Think about what you still have to get out.", 5.0)
@@ -1087,7 +1089,7 @@ func _unhandled_input(e: InputEvent) -> void:
 func _radio_menu(on: bool) -> void:
 	crew.open = on
 	player.radio_open = on
-	if on: sfx.play_ui("radio", -16.0)
+	if on: sfx.play_ui("tick", -18.0)
 
 
 func _order_pick() -> void:
@@ -1129,7 +1131,8 @@ func _play(dt: float) -> void:
 	# explosions of gas flame are felt
 	if sim.flame_total > 45.0 and _flame_prev < 18.0:
 		var c: Vector3 = sim.clusters[0][0] if sim.clusters.size() > 0 else house.origin + Vector3(7, 1, 5)
-		sfx.play_at("boom", c, 0.0)
+		sfx.play_at("flashover", c, 0.0)
+		sfx.deafen(0.45)
 		player.blast(c, 0.35)
 		once("bd", "Backdraft! Get low and get water on it.", 3.5, true)
 	_flame_prev = sim.flame_total
@@ -1182,19 +1185,79 @@ func _coach() -> void:
 
 func _sound(dt: float) -> void:
 	var p := player
-	sfx.fires(sim.clusters, dt * 4.0)
 	var vis := state == "play"
-	sfx.level("water", p.flow * 0.55 if vis else 0.0, dt)
-	sfx.level("steam", clampf(p.here.w * 0.8, 0.0, 0.6) + fx.hiss * 0.3 if vis else 0.0, dt)
-	sfx.level("breath", clampf(p.work / 45.0, 0.2, 0.9) if vis and (p.inside or p.here.s > 0.05) else 0.0, dt)
-	sfx.level("low_air", 0.2 if vis and p.air < 0.25 else 0.0, dt)
-	sfx.level("rain", (0.12 if p.inside else 0.4) if mission.get("rain", false) else 0.0, dt)
+	var hot: float = clampf((p.here.t - 40.0) / 500.0, 0.0, 1.0)
+	var big: float = clampf(float(sim.burn_cells) / 900.0, 0.0, 1.0)
+	var moving: float = clampf(house.vents * 0.25 + big * 0.5, 0.0, 1.0)
+	sfx.fires(sim.clusters, dt * 4.0, hot, big, moving)
+	_listen(dt)
+
+	# the line: a straight stream and a fog are not the same sound
+	var flow: float = p.flow * 0.3 if vis else 0.0
+	sfx.level("water_jet", flow * (1.0 - p.pattern * 0.85), dt)
+	sfx.level("water_fog", flow * (0.2 + p.pattern * 0.9), dt)
+	var land: Vector3 = p.wet_at if p.wet_at != Vector3.ZERO else p.global_position
+	sfx.loops["water_hit"].global_position = land
+	sfx.level("water_hit", flow * 0.6, dt)
+	sfx.loops["steam"].global_position = land
+	sfx.level("steam", clampf(p.here.w * 0.5, 0.0, 0.38) + fx.hiss * 0.2 if vis else 0.0, dt)
+
+	# your own body
+	sfx.breathe(clampf((p.work - 24.0) / 70.0, 0.0, 1.0),
+			clampf(p.work / 110.0, 0.14, 0.45) if vis and (p.inside or p.here.s > 0.05) else 0.0, dt)
+	var strain: float = clampf(maxf(1.0 - p.hp, hot * 0.8) * 1.4 - 0.3, 0.0, 1.0)
+	sfx.level("heart", strain * 0.3 if vis else 0.0, dt)
+	sfx.level("low_air", 0.22 if vis and p.air < 0.25 else 0.0, dt)
+	sfx.level("pass_pre", 0.18 if vis and p.air < 0.33 and p.air >= 0.14 else 0.0, dt)
+	sfx.level("pass_full", 0.2 if vis and p.air < 0.14 else 0.0, dt)
+
+	# the street
+	var wet: bool = mission.get("rain", false)
+	sfx.level("rain", (0.0 if p.inside else 0.2) if wet else 0.0, dt)
+	sfx.level("rain_in", (0.11 if p.inside else 0.0) if wet else 0.0, dt)
+	sfx.level("wind", 0.06 if vis and not p.inside else 0.025, dt)
 	sfx.level("siren", clampf(1.0 - clock / 4.0, 0.0, 1.0) * 0.10 if vis else 0.0, dt)
 	sfx.loops["engine"].global_position = street.truck_xf.origin + Vector3(1, 1, 0)
-	sfx.level("engine", 0.5, dt)
+	sfx.level("engine", 0.16, dt)
+	sfx.loops["pump"].global_position = street.pump_pos + Vector3.UP
+	sfx.level("pump", clampf(0.06 + p.flow * 0.2, 0.0, 0.3) * clampf(pump_bar / 8.0, 0.4, 1.3), dt)
 	var hall: Vector3 = house.room_point("hall", 0.4, 0.5, 2.3)
-	sfx.loops["alarm"].global_position = hall
-	sfx.level("alarm", 0.16 if sim.sample(hall).t < 150.0 else 0.0, dt)
+	sfx.loops["smoke_alarm"].global_position = hall
+	sfx.level("smoke_alarm", 0.1 if sim.sample(hall).t < 150.0 else 0.0, dt)
+
+
+## Tell the mix where the listener is: the room's own sound, and whether the
+## fire is behind something. The same fire through a shut door is a different
+## sound from the one in front of you.
+func _listen(dt: float) -> void:
+	var p := player
+	if not p.inside:
+		sfx.space("outside")
+		sfx.occlude(0.0)
+		return
+	var i := house.room_at(p.head.global_position)
+	if i >= 0:
+		var r: Dictionary = house.rooms[i]
+		var rc: Rect2 = r.rect
+		sfx.space(str(r.flooring), sqrt(rc.size.x * rc.size.y) / 4.0)
+	else:
+		sfx.space("wood")
+	_occl_t -= dt
+	if _occl_t > 0.0: return
+	_occl_t = 0.18
+	var blocked := 0.0
+	if sim.clusters.size() > 0:
+		var from: Vector3 = p.head.global_position
+		var to: Vector3 = sim.clusters[0][0]
+		var q := PhysicsRayQueryParameters3D.create(from, to, 1)
+		var hit := get_world_3d().direct_space_state.intersect_ray(q)
+		if hit:
+			blocked = 0.55 # a shut door is less of a wall than a wall is
+			for d in house.doors:
+				if d.centre().distance_to(hit.position) < 1.2:
+					blocked = lerpf(0.75, 0.0, d.open)
+					break
+	sfx.occlude(blocked)
 
 
 ## Headset benchmark: visits the menu, then the worst spots of two calls.

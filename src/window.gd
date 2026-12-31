@@ -68,7 +68,9 @@ func shatter() -> void:
 	broken = true
 	sim.set_faces(axis, cells_a, cells_b, 1.0)
 	body.queue_free()
-	if sfx: sfx.play_at("glass", centre(), 4.0)
+	if sfx:
+		sfx.play_at("glass", centre(), 4.0)
+		sfx.play_at("vent", centre(), -4.0)
 	# jagged remains around the frame
 	var b := MeshBatch.new()
 	b.use(Color(0.5, 0.58, 0.6), 0, 0.08)

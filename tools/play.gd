@@ -91,6 +91,9 @@ func btn(b, hold := 0.0): # a real button event, so menus and play both see it
 	for p in [true, false]:
 		var e := InputEventJoypadButton.new(); e.button_index = b; e.pressed = p; e.pressure = float(p); Input.parse_input_event(e); await frames(3)
 		if p and hold > 0.0: await secs(hold)
+func key_hold(k, down):
+	var e := InputEventKey.new(); e.physical_keycode = k; e.keycode = k; e.pressed = down
+	Input.parse_input_event(e); await frames(2)
 func axis(x, v): var e := InputEventJoypadMotion.new(); e.axis = x; e.axis_value = v; Input.parse_input_event(e); await frames(2)
 func sel() -> String: var f := get_viewport().gui_get_focus_owner(); return f.get_meta("id") if f and f.has_meta("id") else "-"
 func pad_run():
@@ -200,6 +203,8 @@ func drive():
 	if a.do == "goals": await goals(); return
 	if a.do == "people": await people_test(); return
 	if a.do == "look": await look_plan(); return
+	if a.do == "stair": await stair_test(); return
+	if a.do == "audio": await audio_test(); return
 	if a.do == "dept": await dept_test(); return
 	if a.do == "inside": await caught_inside(); return
 	if a.do == "spot": await spot(); return
@@ -637,3 +642,155 @@ func rooms_to_see() -> Array:
 			seen[k] += 1
 			out.append(r.name)
 	return out
+
+
+## Walks the real controller up every flight in the house and says whether it
+## arrived. A flight you cannot climb is not a stair.
+var _rms := {}
+
+## The loudness of a stream's own samples, so the meter measures the real thing
+## and not just the fader position.
+func rms_of(st: AudioStream) -> float:
+	var key: String = st.resource_path
+	if _rms.has(key): return _rms[key]
+	var w := st as AudioStreamWAV
+	var d: PackedByteArray = w.data
+	var n: int = d.size() / 2
+	var acc := 0.0
+	var i := 0
+	while i < n:
+		var v: int = d.decode_s16(i * 2)
+		acc += float(v) * float(v)
+		i += 7                                  # every seventh sample is plenty
+	var r: float = sqrt(acc / maxf(1.0, float(n) / 7.0)) / 32768.0
+	_rms[key] = r
+	return r
+
+
+func g_origin() -> Vector3: return house.origin
+
+
+func stair_test() -> void:
+	while state != "menu": await frames(1)
+	await start(int(a.mission)); _go(); await secs(1.5)
+	player.hp = 1.0
+	for d in house.doors: d.locked = false; d.set_open(1.0, Vector3(0, 0, 20))
+	Engine.time_scale = 3.0
+	print("STAIR plan %s floors %d below %d fh %.2f flights %d" % [house.plan.get("name", a.mission), house.floors, house.below, house.fh, house.flights.size()])
+	var ok := 0
+	for i in house.flights.size():
+		var f: Array = house.flights[i]
+		var foot: Vector3 = f[0]
+		var head: Vector3 = f[1]
+		player.nozzle_owner = -1
+		player.slung = false
+		player.global_position = foot + Vector3(0, 0.25, 0)
+		player.velocity = Vector3.ZERO
+		await secs(0.8)
+		var y0 := player.global_position.y
+		aim(Vector3(head.x, foot.y + 1.2, head.z))
+		await key_hold(KEY_W, true)
+		var best := y0
+		var stuck := 0.0
+		var why := "ran out of time"
+		for k in 400:
+			await frames(4)
+			if k in [4, 20, 120]:
+				var touch := ""
+				for c in player.get_slide_collision_count():
+					var cc := player.get_slide_collision(c)
+					touch += " n(%.2f,%.2f,%.2f)" % [cc.get_normal().x, cc.get_normal().y, cc.get_normal().z]
+				print("  f%d k%d y %.2f z %.2f spd %.2f floor %s fn %.2f hh %.2f%s" % [i, k, player.global_position.y, player.global_position.z, player.velocity.length(), player.is_on_floor(), player.get_floor_normal().y, player.head.position.y, touch])
+			var y: float = player.global_position.y
+			if y > best + 0.02: best = y; stuck = 0.0
+			else: stuck += 1.0
+			if stuck > 90.0: why = "no progress"; break
+			if player.global_position.distance_to(head) < 0.8: why = "arrived"; break
+		await key_hold(KEY_W, false)
+		var p: Vector3 = player.global_position
+		if p.distance_to(head) > 1.8:
+			var ahead: Vector3 = (Vector3(head.x, p.y, head.z) - p).normalized()
+			for hgt in [0.1, 0.5, 1.0, 1.5]:
+				var rq := PhysicsRayQueryParameters3D.create(p + Vector3(0, hgt, 0), p + Vector3(0, hgt, 0) + ahead * 1.2, 1)
+				rq.exclude = [player.get_rid()]
+				var h := get_world_3d().direct_space_state.intersect_ray(rq)
+				if h:
+					var desc := ""
+					var sh: Node = h.collider.shape_owner_get_owner(h.collider.shape_find_owner(h.shape))
+					if sh is CollisionShape3D and sh.shape is BoxShape3D:
+						desc = " box c(%.2f,%.2f,%.2f) s(%.2f,%.2f,%.2f)" % [sh.global_position.x, sh.global_position.y, sh.global_position.z, sh.shape.size.x, sh.shape.size.y, sh.shape.size.z]
+					print("    blocked at +%.1f by %s at z %.2f y %.2f n(%.0f,%.0f,%.0f)%s" % [hgt, h.collider.name, h.position.z, h.position.y, h.normal.x, h.normal.y, h.normal.z, desc])
+					print("    house origin %.2f,%.2f,%.2f  player x %.2f" % [g_origin().x, g_origin().y, g_origin().z, p.x])
+		var climbed: float = p.y - y0
+		var want: float = head.y - foot.y
+		var got: bool = climbed > want - 0.3 and p.distance_to(head) < 1.8
+		if got: ok += 1
+		print("STAIR %d foot %.2f -> head %.2f  climbed %.2f of %.2f  ended (%.2f, %.2f, %.2f) %s (%s)" % [i, foot.y, head.y, climbed, want, p.x, p.y, p.z, "OK" if got else "STUCK", why])
+		await snap("flight%d" % i)
+		# and what you can see from the head of it
+		player.global_position = head + Vector3(0, 0.25, 0)
+		await secs(0.6)
+		var under := PhysicsRayQueryParameters3D.create(head + Vector3(0, 0.3, 0), head - Vector3(0, 2.5, 0), 1)
+		var hit := get_world_3d().direct_space_state.intersect_ray(under)
+		print("STAIR %d landing %s" % [i, ("floor at %.2f" % hit.position.y) if hit else "NOTHING UNDER IT"])
+		aim(head + Vector3(0.1, 1.0, 0.1))
+		await secs(0.4)
+		await snap("head%d" % i)
+	print("STAIR %d of %d climbable" % [ok, house.flights.size()])
+	get_tree().quit()
+
+
+## Watches the mix while the fire runs: which voices are up, what the room is
+## doing, and that nothing is left screaming into the limiter.
+func audio_test() -> void:
+	while state != "menu": await frames(1)
+	await start(int(a.mission)); _go(); await secs(1.0)
+	player.hp = 1.0
+	var names := ["World", "Close", "Radio", "Ui"]
+	for n in names:
+		var i := AudioServer.get_bus_index(n)
+		var fx: Array = []
+		for k in AudioServer.get_bus_effect_count(i): fx.append(AudioServer.get_bus_effect(i, k).get_class().replace("AudioEffect", ""))
+		print("BUS %-6s idx %d send %s  %s" % [n, i, AudioServer.get_bus_send(i), ", ".join(fx)])
+	print("BUS Master effects %d  limiter ceiling %.1f" % [AudioServer.get_bus_effect_count(0), (AudioServer.get_bus_effect(0, 0) as AudioEffectHardLimiter).ceiling_db])
+	print("SOUNDS bank %d  takes %s" % [sfx.bank.size(), sfx.takes.keys()])
+	for d in house.doors: if d.kind != "garage" and d.position.y < 1.0: d.locked = false; d.set_open(1.0, Vector3(0, 0, 20))
+	player.auto_fire = true
+	Engine.time_scale = 3.0
+	var seen := {}
+	var worst := -99.0
+	for t in 10:
+		var tgt := player.global_position
+		if sim.clusters.size() > 0: tgt = sim.clusters[0][0]
+		if t == 4: player.global_position = tgt + Vector3(1.6, 0.0, 1.6)
+		aim(tgt)
+		await secs(2.0)
+		var live: Array = []
+		var power := 0.0
+		var ear: Vector3 = player.head.global_position
+		for src in [sfx.loops, sfx.fire_bed]:
+			for k in src:
+				var pl = src[k]
+				if not pl.playing: continue
+				if pl.volume_db > -42.0: live.append("%s%.0f" % [k, pl.volume_db]); seen[k] = true
+				var g: float = db_to_linear(pl.volume_db + AudioServer.get_bus_volume_db(AudioServer.get_bus_index(pl.bus))) * rms_of(pl.stream)
+				if pl is AudioStreamPlayer3D: g *= minf(1.0, pl.unit_size / maxf(0.6, ear.distance_to(pl.global_position)))
+				power += g * g
+		for pl in sfx.fire_far:
+			if not pl.playing: continue
+			var g: float = db_to_linear(pl.volume_db + AudioServer.get_bus_volume_db(AudioServer.get_bus_index(pl.bus))) * rms_of(pl.stream) * minf(1.0, pl.unit_size / maxf(0.6, ear.distance_to(pl.global_position)))
+			power += g * g
+		var bus: float = linear_to_db(maxf(sqrt(power), 1e-6))
+		worst = maxf(worst, bus)
+		var vb: AudioEffectReverb = sfx._verb
+		print("MIX t%3.0f in %s room %.2f/%.2f/%.2f occl %.2f  bed %.1f dBFS rms | %s" % [
+				clock, player.inside, vb.room_size, vb.damping, vb.wet, sfx._occl, bus, " ".join(live)])
+	# the loud events, and what they do to the mix
+	sfx.deafen(1.0)
+	await secs(0.2)
+	print("BLAST ring %.2f world %.1f dB cutoff %.0f Hz" % [sfx._ring, AudioServer.get_bus_volume_db(AudioServer.get_bus_index("World")), sfx._muffle.cutoff_hz])
+	await secs(3.0)
+	print("AFTER ring %.2f world %.1f dB cutoff %.0f Hz" % [sfx._ring, AudioServer.get_bus_volume_db(AudioServer.get_bus_index("World")), sfx._muffle.cutoff_hz])
+	print("LOUDEST steady bed %.1f dBFS rms (want under -16; the limiter sits at -9 peak)" % worst)
+	print("HEARD %d of %d voices: %s" % [seen.size(), sfx.loops.size() + sfx.fire_bed.size(), seen.keys()])
+	get_tree().quit()

@@ -43,6 +43,7 @@ var here := {t = 20.0, s = 0.0, burn = 0.0, ts = 20.0, l = 0.0, o = 1.0, g = 0.0
 var pattern := 0.0              # 0 straight, 1 fog
 var pattern_t := 0.0
 var flow := 0.0
+var wet_at := Vector3.ZERO      # where the stream is landing, for the mix
 var bar := 0.0                  # pressure at the tip
 var lpm := 0.0                  # litres a minute
 var push := 0.0                 # nozzle reaction, newtons
@@ -254,6 +255,7 @@ func spawn(p: Vector3, face: float) -> void:
 	pad_crouch = false
 	drop = 0.0
 	drop_to = 0.0
+	burns = 0.0; cohb = 0.0; effort = 0.0 # hp is read from these each frame: a new call starts clean
 	hp = 1.0; air = 1.0; heat = 0.0
 	if carrying: carrying = null
 	for i in 2:
@@ -382,7 +384,12 @@ func _physics_process(dt: float) -> void:
 		_bob += hs * dt * 3.6
 		if _step > (0.72 if hh > 1.2 else 0.5):
 			_step = 0.0
-			g.sfx.play_at("step%d" % (randi() % 4), global_position, -9.0 if hh > 1.2 else -14.0)
+			var soft := false
+			if inside:
+				var ri: int = g.house.room_at(global_position)
+				soft = ri >= 0 and str(g.house.rooms[ri].flooring) == "carpet"
+			g.sfx.play_at("step_soft" if soft else "step", global_position, -9.0 if hh > 1.2 else -14.0)
+			if randf() < 0.45: g.sfx.play_at("gear", global_position + Vector3.UP, -22.0, 0.14)
 	if not active: return
 	if hose:
 		if nozzle_owner >= 0 or slung: hose.follow(global_position)
@@ -1057,6 +1064,7 @@ func _spray(secs: float) -> void:
 			var rq := PhysicsRayQueryParameters3D.create(q, nx, 1 | 4)
 			rq.exclude = [get_rid()]
 			var hit := space.intersect_ray(rq)
+			if hit: wet_at = hit.position
 			if hit:
 				var there: Dictionary = g.sim.sample(hit.position + hit.normal * 0.1)
 				g.fx.sizzle(hit.position + hit.normal * 0.1, clampf((maxf(there.t, there.ts) - 110.0) / 260.0, 0.0, 1.0) * clampf(kg * n / 7.9, 0.0, 1.2))
@@ -1106,6 +1114,8 @@ func _vitals(dt: float) -> void:
 	# the mask is good, but a bad seal under exertion lets a little in, and none once the bottle is dry
 	var leak: float = (0.015 if air_l > 0.0 else 1.0) * (1.0 + effort)
 	cohb += 3.317e-7 * pow(here.co * 10000.0 * leak, 1.036) * work * (dt / 60.0)
+	if not inside and here.s < 0.02 and here.t < 45.0:
+		cohb = maxf(0.0, cohb - 0.0022 * dt)   # back on the step, on oxygen, it washes out
 	var hurt := burns + clampf(cohb / 0.4, 0.0, 1.0)
 	if on_air and air_l <= 0.0: hurt += clampf(here.s, 0.1, 1.0) * dt * 0.09 + 0.02 * dt
 	hp = clampf(1.0 - hurt, 0.0, 1.0)

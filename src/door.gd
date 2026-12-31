@@ -98,7 +98,7 @@ func use(from: Vector3) -> String:
 		if kind != "garage" and open < 0.05: # once it is moving it keeps its side
 			var nrm := global_transform.basis.z
 			swing = -1.0 if (from - global_position).dot(nrm) > 0.0 else 1.0
-	if sfx: sfx.play_at("garage" if kind == "garage" else "door", global_position + Vector3.UP, 0.0)
+	if sfx: sfx.play_at("garage" if kind == "garage" else ("door_open" if target > 0.5 else "door_close"), global_position + Vector3.UP, 0.0)
 	return ""
 
 
@@ -121,7 +121,7 @@ func strike(from: Vector3) -> bool:
 		if target < 0.5: use(from)
 		return false
 	hits -= 1
-	if sfx: sfx.play_at("wood_hit", global_position + Vector3.UP, 2.0)
+	if sfx: sfx.play_at("door_force" if kind != "garage" else "wood_hit", global_position + Vector3.UP, 2.0)
 	if hits <= 0:
 		broken = true
 		locked = false

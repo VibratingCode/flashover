@@ -46,4 +46,5 @@ func _process(dt: float) -> void:
 		mesh.visible = false
 		sim.deposit(global_position + Vector3(0, 0.6, 0), 0.25, 2.6, 0.0, 0.0, 700.0, 6.0)
 		sfx.play_at("boom", global_position, 4.0)
+		sfx.deafen(0.9)
 		burst.emit(global_position)

@@ -406,16 +406,26 @@ func _opening(o: Array, g0: Vector3i) -> void:
 		sim.set_faces(axis, lo, hi, 1.0)
 
 
+## One flight, from storey `base` to the one above.
+##
+## Every flight runs the same way. Alternating them looks more like a real
+## switchback, but stacked over one 1.1 m footprint with no half-landing the
+## upper flight's underside closes onto the lower flight's treads and meets
+## them at the join: no headroom at all. Running them the same way keeps a
+## constant storey of clearance, and you walk round the well on the landing.
 func _stairs(st: Rect2, base := 0) -> void:
 	var b0 := base * fh
+	var up := true                      # climbs towards -z
 	var m := bat("room_hall")
 	var n := 14
 	var rise := fh / n
 	var run := st.size.y / n
 	var x0 := origin.x + st.position.x + T
 	var x1 := origin.x + st.end.x - T
+	var foot_z := st.end.y if up else st.position.y
+	var step_z := -run if up else run
 	for i in n:
-		var z := origin.z + st.end.y - run * i
+		var z := origin.z + foot_z + step_z * i + (0.0 if up else run)
 		var y := b0 + rise * (i + 1)
 		m.use(Color(0.36, 0.22, 0.12), 7, 0.4).slab(Vector3(x0, y - 0.035, z - run - 0.005), Vector3(x1, y, z + 0.025), 0.006)
 		m.use(plan.trim, 0, 0.45).slab(Vector3(x0 + 0.02, y - rise, z - run), Vector3(x1 - 0.02, y - 0.03, z - run + 0.03), 0.0)
@@ -423,37 +433,56 @@ func _stairs(st: Rect2, base := 0) -> void:
 		m.use(plan.trim, 0, 0.45)
 		for k in 2: m.cyl(Vector3(x0 + 0.03, y + 0.42, z - run * (0.25 + 0.5 * k)), 0.012, 0.84, 6)
 		sim.fuel_box(Vector3(x0, maxf(b0, y - 0.3), z - run), Vector3(x1, y, z), 0.5, 330, 0.7)
-	var a := Vector3(x0 + 0.03, b0 + rise + 0.86, origin.z + st.end.y - run * 0.3)
-	var b := Vector3(x0 + 0.03, b0 + fh + 0.86, origin.z + st.position.y + run * 0.3)
+	var a := Vector3(x0 + 0.03, b0 + rise + 0.86, origin.z + foot_z - step_z * 0.3)
+	var b := Vector3(x0 + 0.03, b0 + fh + 0.86, origin.z + foot_z + st.size.y * (-1.0 if up else 1.0) + step_z * 0.3)
 	m.use(Color(0.3, 0.18, 0.1), 7, 0.3).tube(a, b, 0.032, 0.032, 10)
-	m.box(Vector3(x0 + 0.03, b0 + 0.62, origin.z + st.end.y + 0.03), Vector3(0.09, 1.24, 0.09), 0.012)
+	m.box(Vector3(x0 + 0.03, b0 + 0.62, origin.z + foot_z - step_z * 0.12), Vector3(0.09, 1.24, 0.09), 0.012)
 	# closed stringer under the flight
 	m.use(plan.trim, 0, 0.5)
 	for i in n:
-		var z := origin.z + st.end.y - run * i
-		m.slab(Vector3(x0 - 0.01, b0, z - run), Vector3(x0 + 0.02, b0 + rise * (i + 1) - 0.02, z), 0.0)
+		var z := origin.z + foot_z + step_z * i + (0.0 if up else run)
+		m.slab(Vector3(x0 - 0.01, b0, minf(z - run, z)), Vector3(x0 + 0.02, b0 + rise * (i + 1) - 0.02, maxf(z - run, z)), 0.0)
 	# ramp collision, side guard, landing rail
+	# The ramp you actually walk on. It runs from the floor to the landing and
+	# 0.9 m further under the floor at the foot: a body that walks slopes cannot
+	# step up a ledge, so the bottom edge must never stand proud of the floor.
+	var head_z := origin.z + foot_z + st.size.y * (-1.0 if up else 1.0)
+	var ang := atan2(fh, st.size.y)
+	var sg := 1.0 if up else -1.0
+	var up_n := Vector3(0.0, cos(ang), sin(ang) * sg)            # the ramp's own up
+	var down := Vector3(0.0, -sin(ang), cos(ang) * sg)           # along it, towards the foot
 	var s := CollisionShape3D.new()
 	var bx := BoxShape3D.new()
-	var len := sqrt(st.size.y * st.size.y + fh * fh)
-	bx.size = Vector3(st.size.x, 0.2, len + 0.15)
+	bx.size = Vector3(st.size.x, 0.2, sqrt(st.size.y * st.size.y + fh * fh) + 0.9)
 	s.shape = bx
-	var ang := atan2(fh, st.size.y)
-	s.rotation.x = ang
-	s.position = Vector3((x0 + x1) * 0.5, b0 + fh * 0.5 + 0.02, origin.z + st.get_center().y) - Vector3(0, cos(ang), -sin(ang)) * 0.1 * Vector3(1, 1, -1)
+	s.rotation.x = ang * sg
+	s.position = Vector3((x0 + x1) * 0.5, b0 + fh * 0.5, origin.z + st.get_center().y) + down * 0.45 - up_n * 0.1
 	body.add_child(s)
-	_solid(Vector3(x0 - 0.05, b0, origin.z + st.position.y), Vector3(x0 + 0.03, b0 + fh - 0.3, origin.z + st.position.y + st.size.y * 0.7))
-	flights.append([Vector3((x0 + x1) * 0.5, b0 + 0.06, origin.z + st.end.y + 0.55), Vector3((x0 + x1) * 0.5, b0 + fh + 0.06, origin.z + st.position.y - 0.55)])
+	# The ramp arrives flush with the landing, so the only thing wanted at the
+	# head is a sliver of floor outside the well, in case the hole's own edge
+	# falls short. It must never overhang the ramp: that would be a ledge again.
+	var lip := head_z - step_z * 0.02
+	_solid(Vector3(x0 - 0.02, b0 + fh - 0.1, minf(lip, lip - step_z * 0.5)),
+			Vector3(x1 + 0.02, b0 + fh, maxf(lip, lip - step_z * 0.5)))
+	_solid(Vector3(x0 - 0.05, b0, origin.z + minf(st.position.y, st.end.y)), Vector3(x0 + 0.03, b0 + fh - 0.3, origin.z + minf(st.position.y, st.end.y) + st.size.y * 0.7))
+	flights.append([Vector3((x0 + x1) * 0.5, b0 + 0.06, origin.z + foot_z - step_z * 2.2),
+			Vector3((x0 + x1) * 0.5, b0 + fh + 0.06, head_z + step_z * 2.2)])
 	var rail := bat("room_landing")
 	var rx := origin.x + st.position.x
 	for i in 28:
 		rail.use(plan.trim, 0, 0.45).cyl(Vector3(rx - 0.03, b0 + fh + 0.45, origin.z + st.position.y + st.size.y * (i + 0.5) / 28.0), 0.012, 0.86, 6)
 	rail.use(Color(0.3, 0.18, 0.1), 7, 0.3).tube(Vector3(rx - 0.03, b0 + fh + 0.9, origin.z + st.position.y), Vector3(rx - 0.03, b0 + fh + 0.9, origin.z + st.end.y), 0.032, 0.032, 10)
 	rail.box(Vector3(rx - 0.03, b0 + fh + 0.5, origin.z + st.position.y), Vector3(0.09, 1.0, 0.09), 0.012)
-	rail.tube(Vector3(rx, b0 + fh + 0.9, origin.z + st.end.y), Vector3(origin.x + st.end.x, b0 + fh + 0.9, origin.z + st.end.y), 0.032, 0.032, 10)
-	for i in 7: rail.use(plan.trim, 0, 0.45).cyl(Vector3(rx + st.size.x * (i + 0.5) / 7.0, b0 + fh + 0.45, origin.z + st.end.y), 0.012, 0.86, 6)
+	# The balustrade across the head of the well, but only where the stair ends
+	# here. Where another flight rises from this landing its foot is at this
+	# very edge, and a rail across it walls the next storey off.
+	var topmost := base + 1 >= floors - 1
+	if topmost:
+		rail.tube(Vector3(rx, b0 + fh + 0.9, origin.z + st.end.y), Vector3(origin.x + st.end.x, b0 + fh + 0.9, origin.z + st.end.y), 0.032, 0.032, 10)
+		for i in 7: rail.use(plan.trim, 0, 0.45).cyl(Vector3(rx + st.size.x * (i + 0.5) / 7.0, b0 + fh + 0.45, origin.z + st.end.y), 0.012, 0.86, 6)
 	_solid(Vector3(rx - 0.07, b0 + fh, origin.z + st.position.y), Vector3(rx + 0.01, b0 + fh + 0.95, origin.z + st.end.y))
-	_solid(Vector3(rx, b0 + fh, origin.z + st.end.y - 0.04), Vector3(origin.x + st.end.x, b0 + fh + 0.95, origin.z + st.end.y + 0.04))
+	if topmost:
+		_solid(Vector3(rx, b0 + fh, origin.z + st.end.y - 0.04), Vector3(origin.x + st.end.x, b0 + fh + 0.95, origin.z + st.end.y + 0.04))
 
 
 func _exterior() -> void:
