@@ -13,6 +13,7 @@ extends Control
 
 var g: Node
 var _f: Font
+var right := true            # which corner the lights live in; the cluster takes the other
 var _warn := 0.0
 
 
@@ -36,8 +37,8 @@ func _draw() -> void:
 	var fast := fmod(Time.get_ticks_msec() * 0.001 * 3.0, 1.0) < 0.5
 	var slow := fmod(Time.get_ticks_msec() * 0.001 * 1.4, 1.0) < 0.55
 
-	# four lights, bottom right, out of the way of everything else
-	var o := Vector2(box.x - 118.0, box.y - 52.0)
+	# four lights, in the corner the cluster is not using
+	var o := Vector2(box.x - 118.0 if right else 40.0, box.y - 52.0)
 	var quarters: float = clampf(p.air, 0.0, 1.0) * 4.0
 	for i in 4:
 		var c := o + Vector2(i * 26.0, 0)
@@ -52,12 +53,15 @@ func _draw() -> void:
 		if on: draw_arc(c, 10.5, 0.0, TAU, 20, Color(hue.r, hue.g, hue.b, 0.3), 3.0, true)
 		draw_arc(c, 9.0, 0.0, TAU, 20, Color(0.3, 0.33, 0.35, 0.9), 1.0, true)
 
+	var al := HORIZONTAL_ALIGNMENT_RIGHT if right else HORIZONTAL_ALIGNMENT_LEFT
+	var ax := 24.0 if right else 32.0
+	var aw := box.x - 24.0 if right else -1.0
 	if p.air <= 0.0:
-		draw_string(_f, Vector2(0, box.y - 72.0), "CYLINDER EMPTY", HORIZONTAL_ALIGNMENT_RIGHT, box.x - 24.0, 20,
+		draw_string(_f, Vector2(0.0 if right else ax, box.y - 72.0), "CYLINDER EMPTY", al, aw, 20,
 				Color(1.0, 0.25, 0.15) if fast else Color(0.55, 0.15, 0.1))
 	elif p.air < 0.25:
-		draw_string(_f, Vector2(0, box.y - 72.0), "LOW AIR  —  %d min" % int(p.air_l / maxf(p.work, 18.0)),
-				HORIZONTAL_ALIGNMENT_RIGHT, box.x - 24.0, 18, Color(1.0, 0.5, 0.2) if slow else Color(0.7, 0.4, 0.2))
+		draw_string(_f, Vector2(0.0 if right else ax, box.y - 72.0), "LOW AIR  —  %d min" % int(p.air_l / maxf(p.work, 18.0)),
+				al, aw, 18, Color(1.0, 0.5, 0.2) if slow else Color(0.7, 0.4, 0.2))
 
 	# the line, where your hands are: lit while it is flowing
 	if p.nozzle_owner >= 0 and p.flow > 0.02:

@@ -3,6 +3,7 @@
 uniform sampler3D surf_tex : filter_linear, repeat_disable;   // char, temperature, wet, soot stain
 uniform sampler3D light_tex : filter_linear, repeat_disable;  // rgb lamps and sky, a firelight
 uniform sampler3D vol_tex : filter_linear, repeat_disable;    // rgb scattered light, a extinction
+uniform sampler3D flow_tex : filter_linear, repeat_disable;   // which way the air is moving, metres a second
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 global uniform vec3 lamp_pos;
 global uniform vec3 lamp_dir;
@@ -31,6 +32,11 @@ float cone(vec3 p) { // headlamp intensity at a point
 	return lamp_on * (smoothstep(0.80, 0.97, c) * 1.0 + smoothstep(0.975, 0.995, c) * 1.6 + smoothstep(0.4, 0.85, c) * 0.10) * 9.5 / (r2 + 6.0);
 }
 
+// The fine grain of smoke: curls and holes smaller than the simulation's cells.
+float curl(vec3 q, float t) {
+	return textureLod(noise_tex, q.xy * 0.21 + vec2(q.z * 0.13, t * 0.045), 0.0).r + textureLod(noise_tex, q.zy * 0.34 + vec2(q.x * 0.11, t * 0.08), 0.0).g;
+}
+
 // Smoke between the eye and a point. rgb: light added, a: how much of the background survives.
 vec4 smoke(vec3 ro, vec3 p, float jit, float steps) {
 	vec3 rd = p - ro; float len = length(rd); rd /= max(len, 1e-4);
@@ -40,15 +46,26 @@ vec4 smoke(vec3 ro, vec3 p, float jit, float steps) {
 	float t0 = max(max(mn.x, mn.y), max(mn.z, 0.0));
 	float t1 = min(min(mx.x, mx.y), min(mx.z, len));
 	if (t1 <= t0 + 0.02) return vec4(0.0, 0.0, 0.0, 1.0);
-	float n = clamp(ceil((t1 - t0) * 1.4), 2.0, steps);
+	float n = clamp(ceil((t1 - t0) * (fx_level > 1.5 ? 2.6 : 1.4)), 2.0, steps);   // on high, fine enough to draw the underside of a layer cleanly
 	float ds = (t1 - t0) / n;
 	vec3 acc = vec3(0.0); float T = 1.0;
 	float t = t0 + ds * jit;
+	// two copies of the grain, each carried along by the air for a couple of seconds and then swapped for the other
+	float pa = fract(TIME * 0.42), pb = fract(TIME * 0.42 + 0.5);
+	float wa = 1.0 - abs(pa * 2.0 - 1.0);
 	for (float i = 0.0; i < n; i += 1.0) {
 		vec3 q = ro + rd * t;
-		vec4 v = texture(vol_tex, (q - sim_o) / SIM_S);
-		if (fx_level > 0.5 && v.a > 0.02) { // curls and holes finer than the simulation grid, drifting upward
-			float c = textureLod(noise_tex, q.xy * 0.21 + vec2(q.z * 0.13, TIME * 0.045), 0.0).r + textureLod(noise_tex, q.zy * 0.34 + vec2(q.x * 0.11, TIME * 0.08), 0.0).g;
+		vec3 uvw = (q - sim_o) / SIM_S;
+		vec4 v = texture(vol_tex, uvw);
+		if (fx_level > 1.5 && v.a > 0.02) {
+			// The grain rides the air that carries the smoke: out under the head of a
+			// door, along a ceiling, up a stairwell, out of the top of a window. You
+			// can read which way a fire is breathing from the way its smoke moves.
+			vec3 fl = clamp(texture(flow_tex, uvw).xyz, vec3(-2.6), vec3(2.6)) * 2.1;
+			float c = mix(curl(q - fl * pb, TIME * 0.25), curl(q - fl * pa, TIME * 0.25), wa);
+			v *= clamp(0.12 + (c - 0.62) * 2.9, 0.15, 2.1);
+		} else if (fx_level > 0.5 && v.a > 0.02) { // the same grain, simply drifting upward
+			float c = curl(q, TIME);
 			v *= clamp(0.12 + (c - 0.62) * 2.3, 0.15, 2.1);
 		}
 		float x = v.a * ds;

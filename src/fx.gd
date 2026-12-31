@@ -21,6 +21,7 @@ var glow := 0.0
 var steam_p: ShaderMaterial
 var jet: MeshInstance3D
 var jet_m: ShaderMaterial
+var foam := false               # the hand line is carrying foam
 var haze: MultiMeshInstance3D
 var steam: GPUParticles3D
 var mist: GPUParticles3D
@@ -191,6 +192,7 @@ func set_water(p: Vector3, dir: Vector3, flow: float, fog: float, bar := 7.0) ->
 	jet_m.set_shader_parameter("half_a", Stream.half(fog))
 	jet_m.set_shader_parameter("speed", Stream.speed(fog, bar))
 	jet_m.set_shader_parameter("flow", flow)
+	jet_m.set_shader_parameter("foam", 1.0 if foam else 0.0)
 	jet.visible = flow > 0.03
 	if jet.visible: jet.global_transform = Transform3D(Basis.looking_at(dir, Vector3.UP if absf(dir.y) < 0.98 else Vector3.RIGHT), p)
 	if mist_p:

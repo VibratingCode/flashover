@@ -5,6 +5,10 @@ extends Node3D
 
 signal radio(text)
 
+## What can be asked for on this call. The first six every crew understands;
+## the rest appear when the engine carries what they need.
+var menu: Array = []
+
 const ORDERS := [
 	{id = "with", label = "On me", say = "Stay on me."},
 	{id = "search", label = "Search this floor", say = "Search this floor, left-hand pattern."},
@@ -53,11 +57,24 @@ func setup(game: Node, at: Vector3) -> void:
 	fig.set_pose("idle")
 
 
+## The orders for this engine: the standing six, then the gun and the foam.
+func build_menu() -> void:
+	menu = ORDERS.duplicate()
+	if g.monitor:
+		menu.append({id = "gun", label = "Deck gun: where I'm looking", say = "Pump, deck gun on my mark."})
+		menu.append({id = "gun_off", label = "Deck gun: shut down", say = "Shut the gun down."})
+	if g.foam_cap > 0.0:
+		menu.append({id = "foam", label = "Foam: on / off", say = "Pump, foam."})
+
+
 func order(id: String) -> void:
-	for o in ORDERS:
+	for o in menu:
 		if o.id != id: continue
-		radio.emit(o.say)
+		if not (id in ["foam", "gun", "gun_off"]): radio.emit(o.say)
 		match id:
+			"gun": g.gun_order(true)
+			"gun_off": g.gun_order(false)
+			"foam": g.foam_order()
 			"up", "down":
 				g.pump_bar = clampf(g.pump_bar + (1.0 if id == "up" else -1.0), 4.0, g.pump_max)
 				_say = 1.2
@@ -77,7 +94,7 @@ func order(id: String) -> void:
 					_room = -1
 					job = "vent"
 					set_meta("win", w)
-			_:
+			"with", "search":
 				job = id
 				_done.clear()
 		return

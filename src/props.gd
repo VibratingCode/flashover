@@ -7,6 +7,7 @@ var sim: FireSim
 var body: StaticBody3D
 var t := Transform3D.IDENTITY
 var rng := RandomNumberGenerator.new()
+var pid := 0                    # which placement a collider belongs to, for the map audit
 
 const WOOD := [Color(0.36, 0.2, 0.1), Color(0.5, 0.33, 0.18), Color(0.22, 0.13, 0.08), Color(0.62, 0.47, 0.3)]
 const CLOTH := [Color(0.18, 0.27, 0.33), Color(0.42, 0.2, 0.14), Color(0.28, 0.3, 0.24), Color(0.46, 0.42, 0.36), Color(0.2, 0.18, 0.26)]
@@ -14,13 +15,14 @@ const CLOTH := [Color(0.18, 0.27, 0.33), Color(0.42, 0.2, 0.14), Color(0.28, 0.3
 
 func place(p: Vector3, turns := 0) -> void:
 	t = Transform3D(Basis(Vector3.UP, -PI * 0.5 * turns), p)
+	pid += 1
 	b.at(t)
 
 
-func fuel(a: Vector3, c: Vector3, cap: float, ign: float, st: float) -> void:
+func fuel(a: Vector3, c: Vector3, cap: float, ign: float, st: float, kind := 1.0) -> void:
 	var p := t * a
 	var q := t * c
-	sim.fuel_box(Vector3(minf(p.x, q.x), minf(p.y, q.y), minf(p.z, q.z)), Vector3(maxf(p.x, q.x), maxf(p.y, q.y), maxf(p.z, q.z)), cap, ign, st)
+	sim.fuel_box(Vector3(minf(p.x, q.x), minf(p.y, q.y), minf(p.z, q.z)), Vector3(maxf(p.x, q.x), maxf(p.y, q.y), maxf(p.z, q.z)), cap, ign, st, kind)
 
 
 func solid(a: Vector3, c: Vector3) -> void:
@@ -29,6 +31,10 @@ func solid(a: Vector3, c: Vector3) -> void:
 	bx.size = (c - a).abs()
 	s.shape = bx
 	s.transform = Transform3D(t.basis, t * ((a + c) * 0.5))
+	s.set_meta("pid", pid)
+	if OS.is_debug_build():
+		var st := get_stack()
+		if st.size() > 1: s.set_meta("prop", str(st[1].function))
 	body.add_child(s)
 
 
@@ -187,8 +193,8 @@ func hood() -> void:
 
 
 func fridge() -> void:
-	b.use(Color(0.56, 0.57, 0.58), 0, 0.33, 0.85).box(Vector3(0, 0.9, 0), Vector3(0.82, 1.78, 0.7), 0.015)
-	b.use(Color(0.62, 0.63, 0.64), 0, 0.28, 0.85)
+	b.use(Color(0.66, 0.67, 0.68), 0, 0.42, 0.3).box(Vector3(0, 0.9, 0), Vector3(0.82, 1.78, 0.7), 0.015)
+	b.use(Color(0.74, 0.75, 0.76), 0, 0.36, 0.3)
 	b.box(Vector3(-0.205, 1.2, 0.36), Vector3(0.4, 1.14, 0.04), 0.012)
 	b.box(Vector3(0.205, 1.2, 0.36), Vector3(0.4, 1.14, 0.04), 0.012)
 	b.box(Vector3(0, 0.34, 0.36), Vector3(0.81, 0.54, 0.04), 0.012)
@@ -247,7 +253,8 @@ func dresser(w := 1.1) -> void:
 		b.use(wc.lightened(0.06), 7, 0.45).box(Vector3(0, 0.18 + i * 0.26, 0.23), Vector3(w - 0.05, 0.235, 0.018), 0.006)
 		b.use(Color(0.6, 0.55, 0.4), 0, 0.25, 1.0)
 		for s in [-1, 1]: b.ball(Vector3(s * w * 0.25, 0.18 + i * 0.26, 0.25), Vector3.ONE * 0.016, 8, 6)
-	b.use(Color(0.5, 0.52, 0.55), 0, 0.03, 1.0).box(Vector3(0, 1.32, -0.19), Vector3(w * 0.7, 0.8, 0.02), 0.003)
+	b.use(Color(0.6, 0.66, 0.7), 0, 0.12, 0.35).box(Vector3(0, 1.32, -0.19), Vector3(w * 0.7, 0.8, 0.02), 0.003)
+	b.use(Color(0.78, 0.82, 0.85), 0, 0.1, 0.3).quad(Vector3(-w * 0.33, 0.95, -0.178), Vector3(-w * 0.33, 1.7, -0.178), Vector3(-w * 0.12, 1.7, -0.178), Vector3(w * 0.06, 0.95, -0.178))
 	b.use(wc, 7, 0.5).box(Vector3(0, 1.32, -0.2), Vector3(w * 0.7 + 0.08, 0.88, 0.02), 0.004)
 	fuel(Vector3(-w * 0.5, 0, -0.22), Vector3(w * 0.5, 0.86, 0.22), 0.8, 315, 0.85)
 	solid(Vector3(-w * 0.5, 0, -0.23), Vector3(w * 0.5, 0.86, 0.23))
@@ -325,7 +332,36 @@ func toilet() -> void:
 
 func basin() -> void:
 	counter(0.9, true)
-	b.use(Color(0.5, 0.52, 0.55), 0, 0.03, 1.0).box(Vector3(0, 1.6, -0.29), Vector3(0.7, 0.9, 0.015), 0.003)
+	b.use(Color(0.82, 0.81, 0.78), 0, 0.4).box(Vector3(0, 1.55, -0.295), Vector3(0.66, 0.86, 0.02), 0.006)
+	b.use(Color(0.6, 0.66, 0.7), 0, 0.12, 0.35).box(Vector3(0, 1.55, -0.283), Vector3(0.58, 0.78, 0.004), 0.0)
+	b.use(Color(0.78, 0.82, 0.85), 0, 0.1, 0.3).quad(Vector3(-0.29, 1.3, -0.28), Vector3(-0.29, 1.94, -0.28), Vector3(-0.12, 1.94, -0.28), Vector3(0.05, 1.3, -0.28))
+
+
+## An oil-fired furnace: a steel cabinet, a burner on the front, a flue up and
+## away through the wall. Not much of it burns, but the oil line does.
+func furnace() -> void:
+	b.use(Color(0.3, 0.32, 0.33), 0, 0.55, 0.6).box(Vector3(0, 0.75, 0), Vector3(0.7, 1.5, 0.75), 0.03)
+	b.use(Color(0.2, 0.21, 0.22), 0, 0.5, 0.7).box(Vector3(0, 0.34, 0.39), Vector3(0.46, 0.34, 0.05), 0.015)
+	b.use(Color(0.07, 0.07, 0.07), 0, 0.6).box(Vector3(0, 0.34, 0.42), Vector3(0.3, 0.07, 0.012), 0.004)
+	b.use(Color(0.55, 0.12, 0.08), 0, 0.45, 0.5).box(Vector3(0.2, 0.2, 0.5), Vector3(0.22, 0.26, 0.26), 0.03)
+	b.use(Color(0.72, 0.6, 0.2), 0, 0.3, 0.9).tube(Vector3(0.32, 0.12, 0.5), Vector3(0.5, 0.12, 0.2), 0.012, 0.012, 8)
+	b.use(Color(0.85, 0.83, 0.78), 0, 0.6).box(Vector3(-0.18, 1.2, 0.381), Vector3(0.2, 0.12, 0.004), 0.0)
+	b.use(Color(0.46, 0.47, 0.48), 0, 0.4, 0.8)
+	b.tube(Vector3(0, 1.5, -0.05), Vector3(0, 2.0, -0.05), 0.1, 0.1, 14)
+	b.tube(Vector3(0, 2.0, -0.05), Vector3(0, 2.05, -0.42), 0.1, 0.1, 14)
+	fuel(Vector3(-0.1, 0, 0.3), Vector3(0.4, 0.5, 0.7), 0.55, 300, 1.0)
+	solid(Vector3(-0.36, 0, -0.38), Vector3(0.36, 1.5, 0.39))
+
+
+## The hot water cylinder beside it, lagged, with its pipes.
+func water_heater() -> void:
+	b.use(Color(0.8, 0.78, 0.7), 6, 0.9).cyl(Vector3(0, 0.85, 0), 0.26, 1.4, 20)
+	b.use(Color(0.3, 0.3, 0.3), 0, 0.5, 0.5).cyl(Vector3(0, 0.09, 0), 0.24, 0.18, 16)
+	b.use(Color(0.7, 0.42, 0.2), 0, 0.3, 0.9)
+	b.tube(Vector3(-0.1, 1.55, 0), Vector3(-0.1, 2.1, 0), 0.014, 0.014, 8)
+	b.tube(Vector3(0.1, 1.55, 0), Vector3(0.1, 2.1, 0), 0.014, 0.014, 8)
+	for y in [0.5, 1.2]: b.use(Color(0.2, 0.2, 0.2), 0, 0.5).cyl(Vector3(0, y, 0), 0.265, 0.03, 20)
+	solid(Vector3(-0.26, 0, -0.26), Vector3(0.26, 1.55, 0.26))
 
 
 func washer() -> void:
@@ -390,6 +426,34 @@ func workbench() -> void:
 	solid(Vector3(-1.1, 0, -0.3), Vector3(1.1, 0.92, 0.3))
 
 
+## A 200 litre steel drum. What is in it burns as a liquid: water will not put it out.
+func drum(c := Color(0.1, 0.16, 0.3), down := false) -> void:
+	var keep := b.xf
+	if down: b.at(keep * Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0, 0.29, 0.44)))
+	b.use(c, 0, 0.38, 0.55).cyl(Vector3(0, 0.44, 0), 0.285, 0.88, 22)
+	b.use(c.darkened(0.25), 0, 0.4, 0.6)
+	for y in [0.02, 0.3, 0.59, 0.87]: b.cyl(Vector3(0, y, 0), 0.297, 0.03, 22)
+	b.use(Color(0.55, 0.56, 0.58), 0, 0.3, 0.9).cyl(Vector3(0.16, 0.885, 0.05), 0.035, 0.02, 10)
+	b.use(Color(0.85, 0.62, 0.05), 0, 0.6).box(Vector3(0, 0.46, 0.288), Vector3(0.2, 0.2, 0.004), 0.0)
+	b.use(Color(0.6, 0.05, 0.03), 0, 0.6).box(Vector3(0, 0.46, 0.291), Vector3(0.09, 0.11, 0.004), 0.0)
+	b.at(keep)
+	if down:
+		fuel(Vector3(-0.3, 0, -0.02), Vector3(0.3, 0.58, 0.9), 0.95, 110, 1.0, 0.25)
+		solid(Vector3(-0.29, 0, 0.0), Vector3(0.29, 0.57, 0.88))
+	else:
+		fuel(Vector3(-0.3, 0, -0.3), Vector3(0.3, 0.9, 0.3), 0.95, 110, 1.0, 0.25)
+		solid(Vector3(-0.27, 0, -0.27), Vector3(0.27, 0.88, 0.27))
+
+
+## A fuel can: twenty litres, red, the kind in every garage.
+func jerrycan() -> void:
+	b.use(Color(0.5, 0.04, 0.03), 0, 0.45, 0.2).box(Vector3(0, 0.2, 0), Vector3(0.32, 0.4, 0.15), 0.03)
+	b.use(Color(0.06, 0.06, 0.06), 0, 0.5).box(Vector3(-0.09, 0.43, 0), Vector3(0.07, 0.06, 0.07), 0.015)
+	b.use(Color(0.4, 0.03, 0.02), 0, 0.5, 0.2).box(Vector3(0.05, 0.43, 0), Vector3(0.16, 0.035, 0.035), 0.012)
+	fuel(Vector3(-0.2, 0, -0.2), Vector3(0.2, 0.42, 0.2), 0.9, 110, 1.0, 0.25)
+	solid(Vector3(-0.16, 0, -0.08), Vector3(0.16, 0.4, 0.08))
+
+
 func boxes() -> void:
 	for i in 5:
 		var s := Vector3(rng.randf_range(0.35, 0.5), rng.randf_range(0.28, 0.4), rng.randf_range(0.32, 0.45))
@@ -449,8 +513,14 @@ func stacks(h := 1.0) -> void:
 
 ## A stack of plastic tubs. They melt, drip and burn hot.
 func tubs(n := 3) -> void:
+	# storage totes: a tub, a lid that overhangs it, a grip at each end, a label
+	var hue: Color = pick([Color(0.3, 0.36, 0.42), Color(0.42, 0.42, 0.4), Color(0.26, 0.34, 0.3), Color(0.44, 0.38, 0.3)])
 	for i in n:
-		var c := Color(0.3, 0.42, 0.52) if i % 2 == 0 else Color(0.5, 0.46, 0.3)
-		b.use(c, 0, 0.5).box(Vector3(0, 0.17 + 0.34 * i, 0), Vector3(0.58, 0.32, 0.42), 0.02)
+		var y := 0.34 * i
+		var c := hue.lightened(rng.randf() * 0.12)
+		b.use(c, 0, 0.55).box(Vector3(0, y + 0.15, 0), Vector3(0.56, 0.29, 0.4), 0.025)
+		b.use(c.darkened(0.35), 0, 0.5).box(Vector3(0, y + 0.31, 0), Vector3(0.6, 0.035, 0.44), 0.012)
+		for sx in [-1.0, 1.0]: b.box(Vector3(sx * 0.285, y + 0.22, 0), Vector3(0.02, 0.035, 0.16), 0.006)
+		b.use(Color(0.86, 0.85, 0.8), 0, 0.8).box(Vector3(rng.randf_range(-0.08, 0.08), y + 0.16, 0.201), Vector3(0.16, 0.09, 0.003), 0.0)
 	fuel(Vector3(-0.3, 0, -0.22), Vector3(0.3, 0.34 * n, 0.22), 0.7, 330, 1.6)
 	solid(Vector3(-0.3, 0, -0.22), Vector3(0.3, 0.34 * n, 0.22))

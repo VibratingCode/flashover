@@ -23,8 +23,11 @@ var smooth_turn := false
 var quick := false             # accessibility: swap tools on the stick, use things by looking
 var quick_hand := 1
 var quality := 2              # PC: 0 handheld, 1 balanced, 2 high
+var edges := 1                # drawn edges on solid things: 0 off, 1 fine, 2 bold
 var full := true              # PC: fill the screen
 var big_text := false         # PC: larger gauges and captions, for small screens
+var hud_right := false        # PC: put the instrument cluster in the other corner
+var _mask: Mask
 var show_fps := false
 var look := 1.0               # stick look speed
 var pad := false              # a gamepad was used last
@@ -43,6 +46,7 @@ var _behind := 0.0            # how long the open menu has been out of view
 var state := "boot"           # boot, menu, brief, play, paused, done
 var clock := 0.0
 var goal := "both"       ## what this call is: "both", "fire" or "rescue"
+var hold_open := false   ## test walks only: the call cannot end under them
 var limit := 0.0         ## a hard clock on the call, in seconds; 0 is none
 var collapse := 0.0      ## seconds left to get out once the building is lost; 0 until then
 var collapse_secs := 30.0
@@ -56,6 +60,14 @@ var hydrant_on := false
 var pump_bar := 7.0            # what the operator is giving the line
 var dept: Dictionary = Dept.fresh()  # the department you are building up
 var crew2: Crew = null         # the second firefighter, once the station has one
+var monitor: Monitor = null    # the gun on the engine, once the station has one
+var heard: Array = []          # everything said on the radio this call, newest last
+var foam_cap := 0.0            # litres of finished foam the engine can make on one call
+var foam_left := 0.0
+var foam_on := false
+var foam_rich := 1.0           # how much more a litre does as foam: compressed-air foam is the rich one
+var _drone := 0.0              # seconds until the drone's next report
+var _drone_said := ""
 var relaxed := false           # steady nozzle, gentler air and heat, for an easier run
 var crew: Crew
 var dial: Dial
@@ -119,6 +131,7 @@ func _ready() -> void:
 		big_text = true
 	_load()
 	for x in args: if x.begins_with("q="): quality = int(x.substr(2))
+	for x in args: if x.begins_with("edges="): edges = clampi(int(x.substr(6)), 0, 2)
 	Sfx.master(0.0 if _hush or perf else volume)
 	env = Environment.new()
 	env.background_mode = Environment.BG_COLOR
@@ -153,6 +166,7 @@ func _ready() -> void:
 	player.died.connect(_down)
 	panel = Panel3.new()
 	add_child(panel)
+	panel.g = self
 	panel.setup(vr, player.aim)
 	panel.picked.connect(_picked)
 	_make_hud()
@@ -224,9 +238,9 @@ func _make_hud() -> void:
 		dial = Dial.new()
 		dial.g = self
 		hud.add_child(dial)
-		var mask := Mask.new()
-		mask.g = self
-		hud.add_child(mask)
+		_mask = Mask.new()
+		_mask.g = self
+		hud.add_child(_mask)
 		var orders := Control.new()
 		orders.set_anchors_preset(Control.PRESET_FULL_RECT)
 		orders.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -247,17 +261,28 @@ func _make_hud() -> void:
 
 ## PC picture and text settings.
 func _apply_options() -> void:
-	RenderingServer.global_shader_parameter_set("smoke_steps", [7.0, 12.0, 22.0][quality])
+	RenderingServer.global_shader_parameter_set("smoke_steps", [7.0, 12.0, 36.0][quality])
 	var vp := get_viewport()
 	vp.scaling_3d_scale = [0.75, 1.0, 1.0][quality]
 	vp.msaa_3d = [Viewport.MSAA_2X, Viewport.MSAA_2X, Viewport.MSAA_4X][quality]
 	RenderingServer.global_shader_parameter_set("fx_level", float(quality))
 	env.glow_enabled = quality > 0 # light bleeding off flames, lamps and beacons
 	if fx: fx.detail(quality)
+	if player and player.edge:
+		player.edge.visible = edges > 0
+		player.edge_mat.set_shader_parameter("strength", [0.0, 0.5, 1.0][edges])
 	if not auto:
 		var want := DisplayServer.WINDOW_MODE_FULLSCREEN if full else DisplayServer.WINDOW_MODE_WINDOWED
 		if (DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN) != full: DisplayServer.window_set_mode(want)
-	gauges.pivot_offset = Vector2(0, gauges.size.y)
+	if hud:
+		# the cluster swaps corners, and everything that sat clear of it follows
+		gauges.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT if hud_right else Control.PRESET_BOTTOM_LEFT)
+		gauges.offset_left = -366 if hud_right else 26
+		gauges.offset_right = -26 if hud_right else 366
+		gauges.offset_top = -382
+		gauges.offset_bottom = -26
+		gauges.pivot_offset = Vector2(gauges.size.x if hud_right else 0.0, gauges.size.y)
+		if _mask: _mask.right = not hud_right
 	gauges.scale = Vector2.ONE * (1.3 if big_text else 1.0)
 	cap_label.add_theme_font_size_override("font_size", 38 if big_text else 30)
 	prompt_label.add_theme_font_size_override("font_size", 34 if big_text else 26)
@@ -267,7 +292,7 @@ func _apply_options() -> void:
 func _options() -> void:
 	_save()
 	_apply_options()
-	panel.options(quality, full, big_text, look, show_fps, relaxed)
+	panel.options(quality, full, big_text, look, show_fps, relaxed, hud_right, edges)
 
 
 ## Name of a control, for whichever device was used last.
@@ -311,6 +336,7 @@ func _label2(fs: int, y: float) -> Label:
 
 ## A warning that can't wait: drops chatter and speaks now.
 func urgent(t: String, secs := 4.5) -> void:
+	heard.append(t)
 	_radio.clear()
 	_show_cap(t)
 	_cap_t = secs
@@ -320,10 +346,22 @@ func urgent(t: String, secs := 4.5) -> void:
 ## Radio traffic (queued) or a quick note (shown at once).
 func say(t: String, secs := 4.5, radio := true) -> void:
 	t = t.left(1).to_upper() + t.substr(1)
+	heard.append(t)
+	if heard.size() > 60: heard.pop_front()
 	if radio: _radio.append([t, secs])
 	else:
 		_show_cap(t)
 		_cap_t = secs
+
+
+## The answer to something you just asked for: it goes to the front of the
+## traffic, ahead of anything the officer was going to tell you anyway.
+func answer(t: String, secs := 3.5) -> void:
+	t = t.left(1).to_upper() + t.substr(1)
+	heard.append(t)
+	if heard.size() > 60: heard.pop_front()
+	_radio.push_front([t, secs])
+	_cap_t = minf(_cap_t, 0.6)
 
 
 func once(key: String, t: String, secs := 4.5, now := false) -> bool:
@@ -340,6 +378,10 @@ func _show_cap(t: String) -> void:
 
 
 func _captions(dt: float) -> void:
+	if _toast and _toast.visible:
+		_toast_t -= dt
+		_toast.modulate.a = clampf(_toast_t / 0.4, 0.0, 1.0)
+		if _toast_t <= 0.0: _toast.visible = false
 	if _traffic: _traffic.queue_redraw()
 	_cap_t -= dt
 	if _cap_t <= 0.0:
@@ -380,7 +422,16 @@ func _issue() -> void:
 	Stream.fit(owns("line"))
 	tank_size = 3000.0 if owns("pump") else TANK
 	pump_max = 14.0 if owns("pump") else 10.0
-	player.bottle = 2400.0 if owns("bottle") else Player.BOTTLE
+	player.bottle = 3600.0 if owns("long") else (2400.0 if owns("bottle") else Player.BOTTLE)
+	player.has_tic = owns("tic")
+	if not player.has_tic and player.tool == "tic": player.tool = "nozzle"
+	foam_cap = 8000.0 if owns("cafs") else (4000.0 if owns("foam") else 0.0)
+	foam_rich = 1.8 if owns("cafs") else 1.0
+	foam_left = foam_cap
+	foam_on = false
+	player.kick = 0.55 if owns("cafs") else 1.0
+	_drone = 6.0
+	_drone_said = ""
 	player.air_l = player.bottle
 	player.air = 1.0
 	player.kit_heat = 0.62 if owns("gear") else 1.0
@@ -420,6 +471,8 @@ func build(m: Dictionary) -> void:
 	sim.set_dig(deep)
 	RenderingServer.global_shader_parameter_set("sim_o", sim.org)
 	house.clutter = Missions.clutter_override if Missions.clutter_override >= 0.0 else float(m.get("clutter", 0.0))
+	house.spills = m.get("spill", [])
+	house.door_life = float(m.get("doors", 1.0))
 	house.build(m.plan, m.seed)
 	house.set_power(true)
 	await get_tree().process_frame
@@ -427,6 +480,7 @@ func build(m: Dictionary) -> void:
 	level.add_child(street)
 	var pit := Rect2()
 	if house.below > 0: pit = Rect2(house.origin.x, house.origin.z, house.size.x, house.size.y).grow(0.05)
+	street.home = house
 	street.build(m.wet, m.seed + 1, house.size * 0.5, pit)
 	fx = Fx.new()
 	level.add_child(fx)
@@ -453,10 +507,10 @@ func build(m: Dictionary) -> void:
 	for s in range(-house.below, house.floors):
 		var nm := NavigationMesh.new()
 		nm.agent_height = 1.52 # a whole number of cell_height voxels, or the bake warns
-		nm.agent_radius = 0.26
+		nm.agent_radius = 0.2
 		nm.agent_max_climb = 0.32
 		nm.agent_max_slope = 50.0
-		nm.cell_size = 0.13
+		nm.cell_size = 0.1    # two cells of erosion: a 0.9 m doorway keeps half a metre of mesh
 		nm.cell_height = 0.08
 		nm.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
 		nm.geometry_collision_mask = 1
@@ -469,6 +523,12 @@ func build(m: Dictionary) -> void:
 		polys += nm.get_polygon_count()
 		if auto: print("  storey %d band %.2f..%.2f polys %d" % [s, nm.filter_baking_aabb.position.y, nm.filter_baking_aabb.end.y, nm.get_polygon_count()])
 	if auto: print("NAV baked in %d ms, %d storeys, %d polys" % [Time.get_ticks_msec() - t0, house.floors + house.below, polys])
+	monitor = null
+	if owns("deck") or owns("remote"):
+		monitor = Monitor.new()
+		level.add_child(monitor)
+		monitor.global_transform = street.truck_xf * Transform3D(Basis(), Vector3(1.15, 2.13, 0))
+		monitor.setup(self, owns("remote"))
 	crew = Crew.new()
 	level.add_child(crew)
 	crew.setup(self, street.pump_pos + Vector3(0.4, -1.05, 1.4))
@@ -484,6 +544,9 @@ func build(m: Dictionary) -> void:
 		crew2 = null
 		crew.other = null
 	crew.radio.connect(func(t): say(t, 3.2))
+	foam_cap = 8000.0 if owns("cafs") else (4000.0 if owns("foam") else 0.0)
+	crew.build_menu()
+	if crew2: crew2.menu = crew.menu
 	if m.rain: _make_rain()
 	if m.locked:
 		for d in house.doors:
@@ -530,14 +593,24 @@ func build(m: Dictionary) -> void:
 	await get_tree().process_frame
 	# let the fire grow before anyone arrives
 	sim.growth = 1.0
-	var at: Vector3 = house.origin + Vector3(m.fire[0], m.fire[1], m.fire[2])
+	sim.load = float(m.get("load", 1.0))
+	var seats: Array = [house.origin + Vector3(m.fire[0], m.fire[1], m.fire[2])]
+	for f in m.get("fires", []): seats.append(house.origin + Vector3(f[0], f[1], f[2]))
 	var steps := int(m.burn * 24)
 	var done := 0
 	var per := 5
+	var vented := false
 	house.hold_ceiling = true
 	while done < steps:
-		if done < 96: sim.deposit(at, per * FireSim.DT, 0.8, 0.0, 0.0, 300.0)
+		if done < 96:
+			for at in seats: sim.deposit(at, per * FireSim.DT, 0.8, 0.0, 0.0, 300.0)
 		if gas_on: _feed(per * FireSim.DT)
+		if m.has("vented") and not vented and done >= int(steps * float(m.get("vent_at", 0.25))):
+			# it came through the ceiling long before anyone rang: the roof has had time to burn
+			vented = true
+			var pts: Array = []
+			for f in m.vented: pts.append(house.origin + Vector3(f[0], 0, f[1]))
+			house.open_roof(pts, float(m.get("vent_radius", 2.2)))
 		sim.advance(per)
 		done += per
 		await get_tree().process_frame
@@ -581,7 +654,12 @@ func _picked(id: String) -> void:
 	if id.begins_with("buy_"):
 		_buy(id.substr(4))
 		return
-	if id.begins_with("m") and id.substr(1).is_valid_int(): start(int(id.substr(1)))
+	if id.begins_with("m") and id.substr(1).is_valid_int():
+		var want: Dictionary = Missions.all()[int(id.substr(1))]
+		if not Dept.missing(dept, want).is_empty() and not auto:
+			sfx.play_ui("tick", -10.0)   # dispatch will not send you; the pane says why
+			return
+		start(int(id.substr(1)))
 	match id:
 		"menu":
 			if state in ["paused", "done"]: _drop_level()
@@ -590,7 +668,7 @@ func _picked(id: String) -> void:
 			_help_from = state
 			panel.help(quick, pad)
 		"back":
-			if _help_from == "paused": panel.pause(volume)
+			if _help_from == "paused": panel.pause(volume, _pause_info())
 			else: _to_menu()
 		"turn":
 			smooth_turn = not smooth_turn
@@ -614,11 +692,17 @@ func _picked(id: String) -> void:
 		"o_quality":
 			quality = (quality + 1) % 3
 			_options()
+		"o_edges":
+			edges = (edges + 1) % 3
+			_options()
 		"o_full":
 			full = not full
 			_options()
 		"o_text":
 			big_text = not big_text
+			_options()
+		"o_side":
+			hud_right = not hud_right
 			_options()
 		"o_look":
 			look = {0.7: 1.0, 1.0: 1.4}.get(look, 0.7)
@@ -633,7 +717,7 @@ func _picked(id: String) -> void:
 			volume = fmod(volume + 0.25, 1.25)
 			Sfx.master(volume)
 			_save()
-			if state == "paused": panel.pause(volume)
+			if state == "paused": panel.pause(volume, _pause_info())
 			else: panel.menu(Missions.all(), best, volume)
 		"quit": get_tree().quit()
 		"go": _go()
@@ -665,6 +749,7 @@ func _start(m: Dictionary) -> void:
 	collapse_secs = float(m.get("collapse_secs", 30.0))
 	involved = 0.0
 	_clear_t = 0.0
+	heard.clear()
 	state = "brief"
 	panel.brief(m, false)
 	await _fade(1.0, 0.35)
@@ -708,6 +793,18 @@ func _drop_level() -> void:
 	player.spawn(Vector3(1.7, 0.05, 12.2), 0.12)
 
 
+## Where the call stands, for the pause screen.
+func _pause_info() -> Dictionary:
+	if mission.is_empty() or house == null: return {}
+	var t := int(clock)
+	var left := int(maxf(0.0, limit - clock))
+	return {name = mission.name,
+		job = {"fire": "Save the building", "rescue": "Get everyone out"}.get(goal, "Get them out, then put it out"),
+		clock = ("%d:%02d left of %d:%02d" % [left / 60, left % 60, int(limit) / 60, int(limit) % 60]) if limit > 0.0 else "%d:%02d on scene" % [t / 60, t % 60],
+		people = "%d of %d" % [saved, victims.size()] if victims.size() > 0 else "nobody reported inside",
+		fire = fire_word(), involved = involved, heard = heard}
+
+
 func pause() -> void:
 	if state != "play": return
 	state = "paused"
@@ -718,8 +815,8 @@ func pause() -> void:
 	sfx.silence()
 	_mouse(false)
 	if hud: hud.visible = false
-	panel.pause(volume)
-	if vr: panel.place(player.head, 1.3)
+	panel.pause(volume, _pause_info())
+	if vr: panel.place(player.head, 1.7)
 
 
 func _resume() -> void:
@@ -748,6 +845,7 @@ func _down(why: String) -> void:
 
 
 func finish(how: String, why := "") -> void:
+	if hold_open: return
 	if not (state in ["play", "paused"]): return
 	state = "done"
 	player.active = false
@@ -786,7 +884,7 @@ func finish(how: String, why := "") -> void:
 		_:
 			if goal == "rescue": text = "Everyone is accounted for. " + ("All of them out and breathing." if saved == n else "Not all of them made it.")
 			else: text = "Fire's out. " + ("Everyone is out and breathing." if saved == n and n > 0 else ("The building was clear." if n == 0 else "Not everyone made it."))
-	var got := Dept.reward(goal, (ppl / n if n > 0 else 1.0), keep, n, how, quick_pace)
+	var got := Dept.reward(goal, (ppl / n if n > 0 else 1.0), keep, n, how, quick_pace, float(mission.get("tier", 1.0)))
 	var was_rank := Dept.rank_of(int(dept.xp))
 	dept.money = int(dept.money) + int(got.pay)
 	dept.xp = int(dept.xp) + int(got.xp)
@@ -795,7 +893,7 @@ func finish(how: String, why := "") -> void:
 	var rose := Dept.rank_of(int(dept.xp)) > was_rank
 	if total > float(best.get(mission.id, 0)): best[mission.id] = total
 	_save()
-	sfx.play_ui("good" if ok else "low_air", -5.0)
+	sfx.play_ui("good" if ok else "bad", -7.0)
 	await _fade(0.75, 0.8)
 	var rows := []
 	if n > 0: rows.append(["People", "%d of %d rescued" % [saved, n], "+%d" % int(a)])
@@ -854,6 +952,7 @@ func _buy(what: String) -> void:
 	for u in Dept.kit():
 		if u.id != what: continue
 		if u.id in dept.owned or int(dept.money) < int(u.cost) or Dept.rank_of(int(dept.xp)) < int(u.rank): return
+		if int(u.era) > Dept.era_of(dept): return
 		dept.money = int(dept.money) - int(u.cost)
 		dept.owned.append(u.id)
 		sfx.play_ui("good", -7.0)
@@ -878,13 +977,17 @@ func _load() -> void:
 		var kept = d.get("dept", null)
 		if kept is Dictionary:
 			dept = Dept.fresh()
+			dept.v = 1    # a save from before the eras says so by saying nothing
 			for k in dept.keys(): if kept.has(k): dept[k] = kept[k]
 			dept.owned = Array(dept.owned)
+			dept = Dept.migrate(dept)
 		smooth_turn = d.get("smooth", false)
 		quick = d.get("quick", false)
 		quality = clampi(int(d.get("quality", quality)), 0, 2)
+		edges = clampi(int(d.get("edges", edges)), 0, 2)
 		full = d.get("full", true)
 		big_text = d.get("big_text", big_text)
+		hud_right = d.get("hud_right", hud_right)
 		relaxed = d.get("relaxed", false)
 		show_fps = d.get("fps", false)
 		look = clampf(float(d.get("look", 1.0)), 0.7, 1.4)
@@ -895,7 +998,7 @@ func _load() -> void:
 func _save() -> void:
 	if auto: return
 	var f := FileAccess.open("user://save.json", FileAccess.WRITE)
-	if f: f.store_string(JSON.stringify({best = best, dept = dept, smooth = smooth_turn, volume = volume, quick = quick, quick_hand = quick_hand, quality = quality, full = full, big_text = big_text, fps = show_fps, look = look, relaxed = relaxed}))
+	if f: f.store_string(JSON.stringify({best = best, dept = dept, smooth = smooth_turn, volume = volume, quick = quick, quick_hand = quick_hand, quality = quality, edges = edges, full = full, big_text = big_text, hud_right = hud_right, fps = show_fps, look = look, relaxed = relaxed}))
 
 
 # ------------------------------------------------------------------ events
@@ -903,7 +1006,7 @@ func _save() -> void:
 func on_rescued(v: Victim) -> void:
 	if v.hp > 0.0:
 		saved += 1
-		sfx.play_ui("good", -6.0)
+		sfx.play_radio("ack", -15.0)
 		var left := _inside()
 		say(("Medics have %s." % v.label) + (" %d still inside." % left if left > 0 else " That's everyone. Now put this fire out."), 4.5)
 	else: say("Medics have %s. We were too late." % v.label, 4.5)
@@ -930,6 +1033,96 @@ func _burst(p: Vector3) -> void:
 		d.locked = false
 		d.broken = true
 		d.target = 1.0
+
+
+## Is this water going out as foam? Draws the concentrate down if so.
+func foaming(litres: float) -> bool:
+	if not foam_on or foam_left <= 0.0: return false
+	foam_left = maxf(0.0, foam_left - litres)
+	if foam_left <= 0.0:
+		foam_on = false
+		say("Foam's gone. You are back on plain water.", 3.5)
+	return true
+
+
+## "Foam" on the radio: the pump operator opens or shuts the proportioner.
+func foam_order() -> void:
+	if foam_cap <= 0.0: return
+	if foam_left <= 0.0:
+		answer("Concentrate tank is dry. Water is all I have for you.", 3.5)
+		return
+	foam_on = not foam_on
+	answer(("Foam on. %d litres of it." % int(foam_left)) if foam_on else "Foam off. Plain water.", 3.2)
+	sfx.play_at("valve", street.pump_pos, 0.0)
+
+
+## "Deck gun" on the radio. The operator lays it on what you are looking at.
+## He will not open it into a dry tank, and he tells you if he cannot reach.
+func gun_order(on: bool) -> void:
+	if monitor == null: return
+	if not on:
+		if monitor.on: answer("Gun's shut down.", 2.5)
+		else: answer("Gun is not flowing.", 2.5)
+		monitor.shut()
+		return
+	if not hydrant_on and water_left < 900.0:
+		answer("Not on what is left in the tank. Get me the hydrant and you can have the gun.", 4.5)
+		return
+	var head: Node3D = player.head
+	var a: Vector3 = head.global_position
+	var f: Vector3 = -head.global_basis.z
+	var q := PhysicsRayQueryParameters3D.create(a, a + f * 60.0, 1 | 4)
+	q.exclude = [player.get_rid()]
+	var hit := get_viewport().get_world_3d().direct_space_state.intersect_ray(q)
+	var at: Vector3 = hit.position if hit else a + f * 18.0
+	var on_roof := false
+	var rh := house.roof_hit(a, f, 60.0)
+	if rh != Vector3.INF and (not hit or a.distance_to(rh) < a.distance_to(at)):
+		at = rh
+		on_roof = true
+	elif hit and at.y > house.fh * house.floors - 0.4 and house.roof_y(at) != -INF:
+		# Looking up from the street you catch the eaves, not the slope behind
+		# them. He knows you mean the roof: a pace or so up it from the edge.
+		var up := Vector3(f.x, 0, f.z).normalized() * 1.4
+		at = Vector3(at.x + up.x, 0, at.z + up.z)
+		at.y = maxf(house.roof_y(at), house.fh * house.floors)
+		on_roof = true
+	var ok := monitor.aim_at(at)
+	if not ok:
+		answer("I can't land it there from here. Give me something I can see from the street.", 4.5)
+		return
+	monitor.open(foam_on)
+	var where := "the roof" if on_roof else ("the %s" % house.rooms[house.room_at(at)].name if house.room_at(at) >= 0 else "that")
+	answer("Gun coming round onto %s. %s" % [where, "Stand clear of it." if not hydrant_on else "You have all the water you want."], 4.0)
+	if not hydrant_on: once("gun_tank", "That gun is drinking the tank. A minute and a half and it is empty.", 4.0)
+	if player.inside and house.room_at(at) >= 0: once("gun_in", "You are inside and so is that stream. It will push the fire about. Watch yourself.", 5.0, true)
+
+
+## The drone's eye: which rooms are alight, and anybody it can see from above
+## through a window. It reports when the picture changes, not on a timer.
+func _drone_report(dt: float) -> void:
+	if not owns("drone") or state != "play": return
+	_drone -= dt
+	if _drone > 0.0: return
+	_drone = 9.0
+	var hot: Array = []
+	for i in house.rooms.size():
+		var r: Dictionary = house.rooms[i]
+		var s: Dictionary = sim.sample(house.room_point(r.name, 0.5, 0.5, 1.2))
+		if s.t > 260.0 or s.burn > 0.12: hot.append(str(r.name))
+	var seen: Array = []
+	for v in victims:
+		if v.state != "down": continue
+		for w in house.windows:
+			if w.inside_point().distance_to(v.global_position) < 3.2 and house.room_at(w.inside_point()) == house.room_at(v.global_position):
+				if not (v.room in seen): seen.append(v.room)
+				break
+	var text := ""
+	if hot.size() > 0: text = "Fire showing in the %s." % " and the ".join(hot.slice(0, 3))
+	if seen.size() > 0: text += (" " if text != "" else "") + "I can see somebody down in the %s." % " and the ".join(seen)
+	if text == "" or text == _drone_said: return
+	_drone_said = text
+	say("Drone. " + text, 5.0)
 
 
 func use_water(l: float) -> void:
@@ -1048,7 +1241,67 @@ func _hold_speed(dt: float) -> void:
 
 
 ## Follow whichever device is in use, so prompts and menus match it.
+## F12 keeps the picture as you see it. With Shift, the same without the
+## gauges and the radio. Pictures go to Pictures\Flashover; nothing is written
+## during a scripted run unless the run names a folder.
+var shot_dir := ""
+var last_shot := ""
+var _shooting := false
+var _toast: Label
+var _toast_t := 0.0
+
+
+func screenshot(clean := false) -> void:
+	if _shooting or vr: return
+	var dir := shot_dir
+	if dir == "":
+		if auto: return
+		dir = OS.get_system_dir(OS.SYSTEM_DIR_PICTURES).path_join("Flashover")
+	_shooting = true
+	if _toast: _toast.visible = false
+	var had: bool = hud != null and hud.visible
+	if clean and had: hud.visible = false
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	if clean and had and state in ["play", "paused"]: hud.visible = true
+	DirAccess.make_dir_recursive_absolute(dir)
+	var t := Time.get_datetime_dict_from_system()
+	var stem := "Flashover %04d-%02d-%02d %02d.%02d.%02d" % [t.year, t.month, t.day, t.hour, t.minute, t.second]
+	var path := dir.path_join(stem + ".png")
+	var n := 2
+	while FileAccess.file_exists(path):
+		path = dir.path_join("%s (%d).png" % [stem, n])
+		n += 1
+	last_shot = path
+	WorkerThreadPool.add_task(func() -> void: img.save_png(path))   # off the frame: a big picture takes a while to pack
+	if sfx: sfx.play_ui("click", -14.0)
+	if _toast == null:
+		var layer := CanvasLayer.new()
+		layer.layer = 90
+		add_child(layer)
+		_toast = Label.new()
+		_toast.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+		_toast.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		_toast.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		_toast.position -= Vector2(28, 24)
+		_toast.add_theme_font_size_override("font_size", 20)
+		_toast.add_theme_color_override("font_color", Color(0.92, 0.94, 0.95))
+		_toast.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+		_toast.add_theme_constant_override("outline_size", 5)
+		if cap_label and cap_label.has_theme_font_override("font"): _toast.add_theme_font_override("font", cap_label.get_theme_font("font"))
+		layer.add_child(_toast)
+	_toast.text = "Saved to %s" % ("Pictures\\Flashover" if shot_dir == "" else path.get_file())
+	_toast.visible = true
+	_toast_t = 2.6
+	_shooting = false
+
+
 func _input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_F12:
+		screenshot(e.shift_pressed)
+		get_viewport().set_input_as_handled()
+		return
 	if vr or panel == null: return
 	var now := pad
 	if e is InputEventJoypadButton or e is InputEventJoypadMotion and absf(e.axis_value) > 0.4:
@@ -1068,7 +1321,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	if vr: return
 	if e is InputEventJoypadButton and e.pressed and crew and crew.open:
 		if e.button_index in [JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_UP]:
-			crew.pick = posmod(crew.pick + (1 if e.button_index == JOY_BUTTON_DPAD_DOWN else -1), Crew.ORDERS.size())
+			crew.pick = posmod(crew.pick + (1 if e.button_index == JOY_BUTTON_DPAD_DOWN else -1), crew.menu.size())
 			sfx.play_ui("click", -16.0)
 			get_viewport().set_input_as_handled()
 			return
@@ -1089,12 +1342,13 @@ func _unhandled_input(e: InputEvent) -> void:
 		var want := Input.is_physical_key_pressed(KEY_TAB) or Input.is_joy_button_pressed(pad_id, JOY_BUTTON_RIGHT_STICK)
 		if want != crew.open: _radio_menu(want)
 	if crew and crew.open and e is InputEventKey and e.pressed and not e.echo:
-		if e.physical_keycode >= KEY_1 and e.physical_keycode < KEY_1 + Crew.ORDERS.size():
+		if e.physical_keycode >= KEY_1 and e.physical_keycode < KEY_1 + crew.menu.size():
 			crew.pick = e.physical_keycode - KEY_1
 			_order_pick()
 			return
 	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_ESCAPE:
 		if state == "play": pause()
+		elif panel.shown and panel.back_id != "": _picked(panel.back_id)   # Escape is "back" on every screen that has one
 		elif state == "paused": _resume()
 
 
@@ -1106,9 +1360,10 @@ func _radio_menu(on: bool) -> void:
 
 
 func _order_pick() -> void:
-	var order: String = Crew.ORDERS[crew.pick].id
+	var order: String = crew.menu[crew.pick].id
 	crew.order(order)
-	if crew2: crew2.order(order)
+	# the pump, the gun and the foam are one person's job: only crew work is for both
+	if crew2 and order in ["with", "search", "carry", "vent"]: crew2.order(order)
 	_radio_menu(false)
 
 
@@ -1119,10 +1374,11 @@ func _order_pick() -> void:
 func _draw_orders(c: Control) -> void:
 	if crew == null or not crew.open: return
 	var f := ThemeDB.fallback_font
-	var n := Crew.ORDERS.size()
+	var n := crew.menu.size()
 	var w := 430.0
 	var h: float = n * 42.0 + 54.0
-	var o := Vector2(40, minf(c.size.y * 0.42, c.size.y - 420.0) - n * 21.0)
+	var ox: float = (c.size.x - w - 26.0) if hud_right else 40.0
+	var o := Vector2(ox, minf(c.size.y * 0.42, c.size.y - 420.0) - n * 21.0)
 	var box := Rect2(o - Vector2(14, 40), Vector2(w, h))
 	c.draw_rect(box, Color(0.02, 0.025, 0.03, 0.9))
 	c.draw_rect(box, Color(0.22, 0.24, 0.2), false, 1.0)
@@ -1136,7 +1392,7 @@ func _draw_orders(c: Control) -> void:
 			c.draw_rect(Rect2(o.x - 8, y - 24, w - 12, 36), Color(0.86, 0.9, 0.15, 0.2))
 			c.draw_rect(Rect2(o.x - 8, y - 24, 3, 36), Color(0.86, 0.9, 0.15))
 		c.draw_string(f, Vector2(o.x + 6, y), "%d" % (i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.86, 0.9, 0.15) if sel else Color(0.45, 0.48, 0.5))
-		c.draw_string(f, Vector2(o.x + 34, y), str(Crew.ORDERS[i].label), HORIZONTAL_ALIGNMENT_LEFT, -1, 25, Color.WHITE if sel else Color(0.72, 0.75, 0.78))
+		c.draw_string(f, Vector2(o.x + 34, y), str(crew.menu[i].label), HORIZONTAL_ALIGNMENT_LEFT, -1, 25, Color.WHITE if sel else Color(0.72, 0.75, 0.78))
 
 
 ## The panel behind a line of radio traffic: a tag, a rule, and a meter that
@@ -1185,6 +1441,8 @@ func _play(dt: float) -> void:
 		once("bd", "Backdraft! Get low and get water on it.", 3.5, true)
 	_flame_prev = sim.flame_total
 	_coach()
+	_drone_report(step)
+	fx.foam = foam_on and foam_left > 0.0
 	if crew and crew.job == "with" and sim.megawatts > 7.0: once("mw", "This is more than two lines can hold. Think about where you stop it.", 4.0)
 	var out := sim.burn_cells <= 2 and sim.hot_cells < maxi(30, _peak / 14) and not gas_on
 	_out = _out + step if out else 0.0
@@ -1269,7 +1527,7 @@ func _sound(dt: float) -> void:
 	sfx.level("engine", 0.16, dt)
 	sfx.loops["pump"].global_position = street.pump_pos + Vector3.UP
 	sfx.level("pump", clampf(0.06 + p.flow * 0.2, 0.0, 0.3) * clampf(pump_bar / 8.0, 0.4, 1.3), dt)
-	var hall: Vector3 = house.room_point("hall", 0.4, 0.5, 2.3)
+	var hall: Vector3 = house.room_point("hall", 0.4, 0.5, minf(2.3, house.fh - 0.2))
 	sfx.loops["smoke_alarm"].global_position = hall
 	sfx.level("smoke_alarm", 0.1 if sim.sample(hall).t < 150.0 else 0.0, dt)
 

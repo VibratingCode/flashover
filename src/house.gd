@@ -22,6 +22,7 @@ var batches := {}
 var size := Vector2.ZERO
 var floors := 1
 var below := 0   # storeys under the street, dug out of the earth
+var door_life := 1.0   # an old house with plank doors holds a fire back longer than a new one with hollow ones
 var power_on := true
 var ceil_heat := PackedFloat32Array()
 var vents := 0
@@ -29,6 +30,9 @@ var flights: Array = []   # [foot, head] of each flight, for the crew's route up
 var _tick := 0.0
 var hold_ceiling := false # no burn-through while the fire is being aged before arrival
 var clutter := 0.0        # 0 is a tidy, open house; 1 is hoarded to the ceiling
+## Burning liquid on this call: {room, at = [x0, z0, x1, z1], drums = [[x, z, turns, lying]], cans = [[x, z, turns]]},
+## all in house metres. It is laid before the clutter so nothing is stacked in it.
+var spills: Array = []
 
 
 static func plans() -> Dictionary:
@@ -60,7 +64,7 @@ static func plans() -> Dictionary:
 				["window", 0, 0, 0, 2.5, 1.5, 0.75, 1.25, ""], ["window", 0, 2, 0, 2.75, 2.0, 0.75, 1.25, ""],
 				["window", 0, 2, 0, 7.0, 1.5, 1.0, 1.0, ""], ["window", 0, 0, 14, 1.5, 1.0, 1.0, 1.0, ""], ["window", 0, 0, 14, 7.0, 1.0, 1.0, 1.0, ""],
 				["door", 1, 0, 5.5, 6.5, 1.0, 0, 2.0, "interior"], ["door", 1, 0, 5.5, 4.25, 1.0, 0, 2.0, "interior"],
-				["door", 1, 2, 3.5, 6.5, 1.0, 0, 2.0, "interior"], ["door", 1, 0, 8.5, 4.0, 1.0, 0, 2.0, "interior"], ["door", 1, 0, 8.5, 5.0, 1.0, 0, 2.0, "interior"],
+				["door", 1, 2, 3.5, 6.5, 1.0, 0, 2.0, "interior"], ["door", 1, 0, 8.5, 3.9, 0.9, 0, 2.0, "interior"], ["door", 1, 0, 8.5, 5.0, 0.9, 0, 2.0, "interior"],
 				["window", 1, 2, 10, 2.75, 2.0, 0.75, 1.25, ""], ["window", 1, 0, 0, 7.5, 1.5, 0.75, 1.25, ""],
 				["window", 1, 0, 0, 2.5, 1.5, 0.75, 1.25, ""], ["window", 1, 2, 0, 2.75, 1.5, 0.75, 1.25, ""],
 				["window", 1, 2, 0, 7.0, 1.0, 1.25, 0.75, ""], ["window", 1, 2, 0, 11.25, 1.5, 0.75, 1.25, ""], ["window", 1, 0, 14, 2.25, 1.0, 0.75, 1.25, ""],
@@ -68,61 +72,86 @@ static func plans() -> Dictionary:
 			],
 			stairs = Rect2(7.5, 5.5, 1.0, 3.75),
 		},
-		# a storey height must be a whole number of 0.25 m cells, or the floors leak
+		# A storey height must be a whole number of 0.25 m cells, or the floors leak;
+		# and every wall stands on a 0.5 m line, because that is where the fire's own
+		# walls are. A plan drawn off that grid burns through walls you can see.
+		#
+		# The terrace is a real one: two rooms deep and a kitchen behind, a hall down
+		# one side with the stair against the party wall, the bathroom over the front
+		# door, and no windows in the sides because there are houses on them.
 		"terrace": {
-			size = Vector2(7.5, 12), floors = 3, fh = 2.25, siding = Color(0.44, 0.3, 0.26), skin = 3, trim = Color(0.9, 0.89, 0.85), roof = Color(0.22, 0.2, 0.2), door = Color(0.08, 0.2, 0.3),
+			size = Vector2(7, 11), floors = 3, fh = 2.25, siding = Color(0.44, 0.3, 0.26), skin = 3, trim = Color(0.9, 0.89, 0.85), roof = Color(0.22, 0.2, 0.2), door = Color(0.08, 0.2, 0.3), attached = true,
 			rooms = [
-				["living", 0, Rect2(0, 6.4, 4.4, 5.6), Color(0.64, 0.57, 0.47), "wood"],
-				["hall", 0, Rect2(4.4, 3.2, 3.1, 8.8), Color(0.7, 0.68, 0.62), "wood"],
-				["dining", 0, Rect2(0, 3.2, 4.4, 3.2), Color(0.44, 0.47, 0.44), "wood"],
-				["kitchen", 0, Rect2(0, 0, 7.5, 3.2), Color(0.7, 0.7, 0.64), "tile"],
-				["main bedroom", 1, Rect2(0, 6.4, 4.4, 5.6), Color(0.5, 0.54, 0.6), "carpet"],
-				["landing", 1, Rect2(4.4, 3.2, 3.1, 8.8), Color(0.7, 0.68, 0.62), "carpet"],
-				["back bedroom", 1, Rect2(0, 3.2, 4.4, 3.2), Color(0.6, 0.54, 0.46), "carpet"],
-				["bathroom", 1, Rect2(0, 0, 7.5, 3.2), Color(0.58, 0.68, 0.68), "tile"],
-				["kids\' room", 2, Rect2(0, 6.4, 4.4, 5.6), Color(0.46, 0.56, 0.66), "carpet"],
-				["top landing", 2, Rect2(4.4, 3.2, 3.1, 8.8), Color(0.7, 0.68, 0.62), "carpet"],
-				["nursery", 2, Rect2(0, 3.2, 4.4, 3.2), Color(0.72, 0.62, 0.5), "carpet"],
-				["den", 2, Rect2(0, 0, 7.5, 3.2), Color(0.38, 0.44, 0.4), "wood"],
+				["living", 0, Rect2(0, 6.5, 4.5, 4.5), Color(0.64, 0.57, 0.47), "wood"],
+				["hall", 0, Rect2(4.5, 2, 2.5, 9), Color(0.7, 0.68, 0.62), "wood"],
+				["dining", 0, Rect2(0, 3, 4.5, 3.5), Color(0.44, 0.47, 0.44), "wood"],
+				["kitchen", 0, Rect2(0, 0, 4.5, 3), Color(0.7, 0.7, 0.64), "tile"],
+				["cloakroom", 0, Rect2(4.5, 0, 2.5, 2), Color(0.6, 0.66, 0.66), "tile"],
+				["main bedroom", 1, Rect2(0, 6.5, 4.5, 4.5), Color(0.5, 0.54, 0.6), "carpet"],
+				["landing", 1, Rect2(4.5, 0, 2.5, 8.5), Color(0.7, 0.68, 0.62), "carpet"],
+				["back bedroom", 1, Rect2(0, 3, 4.5, 3.5), Color(0.6, 0.54, 0.46), "carpet"],
+				["box room", 1, Rect2(0, 0, 4.5, 3), Color(0.62, 0.6, 0.52), "carpet"],
+				["bathroom", 1, Rect2(4.5, 8.5, 2.5, 2.5), Color(0.58, 0.68, 0.68), "tile"],
+				["kids' room", 2, Rect2(0, 6.5, 4.5, 4.5), Color(0.46, 0.56, 0.66), "carpet"],
+				["top landing", 2, Rect2(4.5, 0, 2.5, 8.5), Color(0.7, 0.68, 0.62), "carpet"],
+				["nursery", 2, Rect2(0, 3, 4.5, 3.5), Color(0.72, 0.62, 0.5), "carpet"],
+				["den", 2, Rect2(0, 0, 4.5, 3), Color(0.38, 0.44, 0.4), "wood"],
+				["store", 2, Rect2(4.5, 8.5, 2.5, 2.5), Color(0.6, 0.58, 0.54), "wood"],
 			],
 			openings = [
-				["door", 0, 2, 12, 5.9, 1.0, 0, 2.0, "exterior"], ["door", 0, 2, 0, 1.6, 0.9, 0, 2.0, "exterior"],
-				["door", 0, 0, 4.4, 9.0, 0.9, 0, 2.0, "interior"], ["door", 0, 0, 4.4, 4.6, 0.9, 0, 2.0, "interior"],
-				["arch", 0, 2, 3.2, 2.2, 1.6, 0, 2.0, ""],
-				["window", 0, 2, 12, 2.2, 1.9, 0.75, 1.2, ""], ["window", 0, 2, 0, 2.2, 1.6, 0.9, 1.0, ""],
-				["window", 0, 2, 0, 5.6, 1.0, 0.9, 1.0, ""],
-				["door", 1, 0, 4.4, 9.0, 0.9, 0, 2.0, "interior"], ["door", 1, 0, 4.4, 4.6, 0.9, 0, 2.0, "interior"],
-				["door", 1, 2, 3.2, 5.9, 0.9, 0, 2.0, "interior"],
-				["window", 1, 2, 12, 2.2, 1.6, 0.8, 1.1, ""], ["window", 1, 2, 12, 5.6, 1.0, 0.8, 1.1, ""],
-				["window", 1, 2, 0, 2.2, 1.4, 0.9, 0.9, ""], ["window", 1, 2, 0, 5.6, 0.8, 1.1, 0.7, ""],
-				["door", 2, 0, 4.4, 9.0, 0.9, 0, 2.0, "interior"], ["door", 2, 0, 4.4, 4.6, 0.9, 0, 2.0, "interior"],
-				["door", 2, 2, 3.2, 5.9, 0.9, 0, 2.0, "interior"],
-				["window", 2, 2, 12, 2.2, 1.4, 0.8, 1.0, ""], ["window", 2, 2, 12, 5.6, 0.9, 0.8, 1.0, ""],
-				["window", 2, 2, 0, 2.2, 1.2, 0.9, 0.9, ""], ["window", 2, 2, 0, 5.6, 0.8, 1.0, 0.7, ""],
+				["door", 0, 2, 11, 5.25, 1.0, 0, 2.0, "exterior"], ["door", 0, 2, 0, 3.7, 0.9, 0, 2.0, "exterior"],
+				["door", 0, 0, 4.5, 9.5, 0.9, 0, 2.0, "interior"], ["door", 0, 0, 4.5, 5.0, 0.9, 0, 2.0, "interior"],
+				["door", 0, 2, 2, 5.25, 0.9, 0, 2.0, "interior"],
+				["arch", 0, 2, 6.5, 2.25, 1.8, 0, 2.0, ""], ["arch", 0, 2, 3, 1.5, 1.2, 0, 2.0, ""],
+				["window", 0, 2, 11, 2.25, 1.8, 0.75, 1.2, ""], ["window", 0, 2, 0, 1.5, 1.4, 0.95, 1.0, ""],
+				["window", 0, 2, 0, 5.75, 0.6, 1.4, 0.5, ""],
+				["door", 1, 0, 4.5, 7.3, 0.9, 0, 2.0, "interior"], ["door", 1, 0, 4.5, 5.0, 0.9, 0, 2.0, "interior"],
+				["door", 1, 0, 4.5, 1.5, 0.9, 0, 2.0, "interior"], ["door", 1, 2, 8.5, 5.25, 0.9, 0, 2.0, "interior"],
+				["window", 1, 2, 11, 2.25, 1.6, 0.8, 1.1, ""], ["window", 1, 2, 11, 5.75, 0.8, 1.2, 0.7, ""],
+				["window", 1, 2, 0, 2.25, 1.4, 0.9, 0.9, ""], ["window", 1, 2, 0, 5.75, 0.9, 0.9, 0.9, ""],
+				["door", 2, 0, 4.5, 7.3, 0.9, 0, 2.0, "interior"], ["door", 2, 0, 4.5, 5.0, 0.9, 0, 2.0, "interior"],
+				["door", 2, 0, 4.5, 1.5, 0.9, 0, 2.0, "interior"], ["door", 2, 2, 8.5, 5.25, 0.9, 0, 2.0, "interior"],
+				["window", 2, 2, 11, 2.25, 1.4, 0.8, 1.0, ""], ["window", 2, 2, 11, 5.75, 0.8, 1.2, 0.7, ""],
+				["window", 2, 2, 0, 2.25, 1.2, 0.9, 0.9, ""], ["window", 2, 2, 0, 5.75, 0.8, 1.0, 0.8, ""],
 			],
-			stairs = Rect2(5.9, 4.0, 1.1, 3.4),
+			stairs = Rect2(6.0, 4.0, 1.0, 3.5),
 		},
-		# one storey of it is under the street, dug out of the earth
+		# A small house with a cellar under all of it. Living room and a bedroom
+		# either side of the front hall; behind them the kitchen, and a back hall
+		# where the cellar stair goes down along the wall. Below: the furnace, a
+		# workshop, the laundry, the coal store, and the long room the stair lands in.
 		"cellar": {
-			size = Vector2(12, 9), floors = 1, below = 1, fh = 2.5, siding = Color(0.58, 0.56, 0.5), skin = 1, trim = Color(0.86, 0.84, 0.78), roof = Color(0.26, 0.24, 0.22), door = Color(0.14, 0.26, 0.2),
+			size = Vector2(12, 10), floors = 1, below = 1, fh = 2.5, siding = Color(0.58, 0.56, 0.5), skin = 1, trim = Color(0.86, 0.84, 0.78), roof = Color(0.26, 0.24, 0.22), door = Color(0.14, 0.26, 0.2),
 			rooms = [
-				["furnace room", -1, Rect2(0, 0, 5, 4.5), Color(0.4, 0.38, 0.36), "tile"],
-				["workshop", -1, Rect2(0, 4.5, 5, 4.5), Color(0.42, 0.4, 0.38), "tile"],
-				["cellar stair", -1, Rect2(5, 0, 7, 9), Color(0.44, 0.42, 0.4), "tile"],
-				["living", 0, Rect2(0, 4.5, 6.5, 4.5), Color(0.66, 0.6, 0.5), "wood"],
-				["kitchen", 0, Rect2(0, 0, 6.5, 4.5), Color(0.7, 0.7, 0.63), "tile"],
-				["hall", 0, Rect2(6.5, 0, 5.5, 9), Color(0.72, 0.7, 0.64), "wood"],
+				["furnace room", -1, Rect2(0, 0, 4.5, 5), Color(0.4, 0.38, 0.36), "concrete"],
+				["workshop", -1, Rect2(0, 5, 4.5, 5), Color(0.42, 0.4, 0.38), "concrete"],
+				["cellar", -1, Rect2(4.5, 0, 3.5, 10), Color(0.44, 0.42, 0.4), "concrete"],
+				["coal store", -1, Rect2(8, 0, 4, 5), Color(0.34, 0.33, 0.32), "concrete"],
+				["laundry", -1, Rect2(8, 5, 4, 5), Color(0.5, 0.5, 0.48), "concrete"],
+				["living", 0, Rect2(0, 5, 5.5, 5), Color(0.66, 0.6, 0.5), "wood"],
+				["hall", 0, Rect2(5.5, 5, 2, 5), Color(0.72, 0.7, 0.64), "wood"],
+				["bedroom", 0, Rect2(7.5, 5, 4.5, 5), Color(0.52, 0.56, 0.6), "carpet"],
+				["kitchen", 0, Rect2(0, 0, 4.5, 5), Color(0.7, 0.7, 0.63), "tile"],
+				["back hall", 0, Rect2(4.5, 0, 3.5, 5), Color(0.7, 0.68, 0.62), "wood"],
+				["bathroom", 0, Rect2(8, 0, 4, 2.5), Color(0.58, 0.68, 0.68), "tile"],
+				["study", 0, Rect2(8, 2.5, 4, 2.5), Color(0.4, 0.45, 0.42), "wood"],
 			],
 			openings = [
-				["door", 0, 2, 9, 9.0, 1.0, 0, 2.0, "exterior"], ["door", 0, 0, 0, 2.0, 0.9, 0, 2.0, "exterior"],
-				["arch", 0, 0, 6.5, 6.5, 1.2, 0, 2.1, ""], ["door", 0, 0, 6.5, 2.2, 0.9, 0, 2.0, "interior"],
-				["arch", 0, 2, 4.5, 3.0, 1.6, 0, 2.1, ""],
-				["window", 0, 2, 9, 3.0, 1.9, 0.8, 1.2, ""], ["window", 0, 0, 0, 6.5, 1.5, 0.9, 1.1, ""],
-				["window", 0, 0, 0, 1.6, 1.2, 0.9, 1.1, ""], ["window", 0, 0, 12, 4.5, 1.2, 0.9, 1.1, ""],
-				["door", -1, 0, 5, 6.5, 0.9, 0, 2.0, "interior"], ["door", -1, 0, 5, 2.2, 0.9, 0, 2.0, "interior"],
-				["window", -1, 0, 0, 6.5, 0.8, 1.7, 0.4, ""],
+				["door", 0, 2, 10, 6.5, 1.0, 0, 2.0, "exterior"], ["door", 0, 2, 0, 3.7, 0.9, 0, 2.0, "exterior"],
+				["door", 0, 2, 5, 6.25, 0.9, 0, 2.0, "interior"], ["door", 0, 0, 7.5, 6.5, 0.9, 0, 2.0, "interior"],
+				["door", 0, 0, 4.5, 3.0, 0.9, 0, 2.0, "interior"], ["door", 0, 0, 8, 0.75, 0.9, 0, 2.0, "interior"],
+				["door", 0, 2, 5, 10.5, 0.9, 0, 2.0, "interior"],
+				["arch", 0, 0, 5.5, 7.5, 1.4, 0, 2.1, ""], ["arch", 0, 2, 5, 2.25, 1.6, 0, 2.1, ""],
+				["window", 0, 2, 10, 2.75, 2.0, 0.8, 1.2, ""], ["window", 0, 2, 10, 9.75, 1.8, 0.8, 1.2, ""],
+				["window", 0, 0, 0, 7.5, 1.4, 0.8, 1.2, ""], ["window", 0, 0, 12, 7.5, 1.2, 0.8, 1.2, ""],
+				["window", 0, 2, 0, 1.6, 1.4, 0.95, 1.05, ""], ["window", 0, 0, 0, 3.2, 1.0, 0.95, 1.05, ""],
+				["window", 0, 2, 0, 6.0, 1.0, 1.0, 1.0, ""], ["window", 0, 2, 0, 10.5, 0.8, 1.2, 0.7, ""],
+				["window", 0, 0, 12, 3.75, 1.0, 0.8, 1.2, ""],
+				["door", -1, 0, 4.5, 2.5, 0.9, 0, 2.0, "interior"], ["door", -1, 0, 4.5, 7.5, 0.9, 0, 2.0, "interior"],
+				["door", -1, 0, 8, 7.5, 0.9, 0, 2.0, "interior"], ["door", -1, 2, 5, 10.0, 0.9, 0, 2.0, "interior"],
+				["window", -1, 0, 0, 7.5, 0.8, 1.7, 0.4, ""],
 			],
-			stairs = Rect2(9.4, 3.2, 1.2, 3.6),
+			stairs = Rect2(7.0, 1.5, 1.0, 3.5),
 		},
 		"bungalow": {
 			size = Vector2(14, 9), floors = 1, siding = Color(0.5, 0.24, 0.17), skin = 3, trim = Color(0.84, 0.82, 0.76), roof = Color(0.24, 0.2, 0.18), door = Color(0.1, 0.22, 0.24),
@@ -137,7 +166,7 @@ static func plans() -> Dictionary:
 			],
 			openings = [
 				["door", 0, 2, 9, 5.0, 1.0, 0, 2.0, "exterior"], ["door", 0, 0, 0, 1.0, 1.0, 0, 2.0, "exterior"],
-				["arch", 0, 2, 4, 2.5, 2.0, 0, 2.25, ""], ["arch", 0, 0, 6, 4.75, 1.0, 0, 2.25, ""],
+				["arch", 0, 2, 4, 2.5, 2.0, 0, 2.25, ""], ["arch", 0, 0, 6, 4.75, 1.2, 0, 2.25, ""],
 				["door", 0, 2, 4, 7.25, 1.0, 0, 2.0, "interior"], ["door", 0, 2, 4, 10.5, 1.0, 0, 2.0, "interior"],
 				["door", 0, 2, 5.5, 7.5, 1.0, 0, 2.0, "interior"], ["door", 0, 2, 5.5, 11.5, 1.0, 0, 2.0, "interior"],
 				["window", 0, 2, 9, 2.25, 2.0, 0.75, 1.25, ""], ["window", 0, 0, 0, 6.75, 1.5, 0.75, 1.25, ""], ["window", 0, 2, 0, 3.0, 1.5, 1.0, 1.0, ""],
@@ -202,6 +231,7 @@ func build(which: String, sd: int) -> void:
 	_exterior()
 	_roof(g0, gs)
 	_furnish(which, sd)
+	for sp in spills: _spill(sp, sd)
 	if clutter > 0.01: _clutter(sd)
 	for k in batches:
 		if batches[k].empty(): continue
@@ -233,6 +263,54 @@ func _linings(g0: Vector3i, gs: Vector3i) -> void:
 					elif plan.skin == 2: sim.put_fuel(c, 0.24, 430.0, 0.42, 0.5)
 
 
+## How high the roof covering is over a point, or -INF away from the house.
+func roof_y(p: Vector3) -> float:
+	if p.x < origin.x - 0.35 or p.x > origin.x + size.x + 0.35 or p.z < origin.z - 0.6 or p.z > origin.z + size.y + 0.6: return -INF
+	return fh * floors - 0.02 + size.y * 0.26 - absf(p.z - (origin.z + size.y * 0.5)) * 0.52
+
+
+## Where a line of sight first meets the roof covering, or Vector3.INF. The
+## covering has no body of its own, so anything that needs to point at the
+## roof asks here.
+func roof_hit(from: Vector3, dir: Vector3, far: float) -> Vector3:
+	var d := 0.0
+	var was := from.y - roof_y(from)
+	while d < far:
+		d += 0.2
+		var p := from + dir * d
+		var h := p.y - roof_y(p)
+		if h < 0.0 and (was >= 0.0 or was == INF) and p.y > fh * floors - 0.6: return p
+		was = h
+	return Vector3.INF
+
+
+## What is over the top storey at this point: 0 nothing (it is not over the
+## house), 1 a sound roof and ceiling, 2 a hole the fire has made.
+func roof_state(p: Vector3) -> int:
+	if roof_y(p) == -INF: return 0
+	# the eaves overhang the walls: out there it is the bay just inside that counts
+	var x := clampi(int(floorf(p.x - origin.x)), 0, int(size.x) - 1)
+	var z := clampi(int(floorf(p.z - origin.z)), 0, int(size.y) - 1)
+	return 2 if ceil_heat[z * int(size.x) + x] < 0.0 else 1
+
+
+## The fire has already come through over these points when you arrive.
+func open_roof(points: Array, radius: float) -> void:
+	var g0 := sim.cell(origin + Vector3(0.01, 0.01, 0.01))
+	for z in int(size.y):
+		for x in int(size.x):
+			var i := z * int(size.x) + x
+			if ceil_heat[i] < 0.0: continue
+			var here := origin + Vector3(x + 0.5, 0, z + 0.5)
+			for p in points:
+				if Vector2(p.x - here.x, p.z - here.z).length() > radius: continue
+				ceil_heat[i] = -1.0
+				vents += 1
+				var c := g0 + Vector3i(x * 4, fc * floors, z * 4)   # g0 here is at street level
+				sim.set_faces(1, c, c + Vector3i(4, 0, 4), 0.85)
+				break
+
+
 func room_at(p: Vector3) -> int:
 	var q := p - origin
 	var f := clampi(int(floor((q.y + 0.3) / fh)), -below, floors - 1)
@@ -248,9 +326,12 @@ func room_named(n: String) -> Dictionary:
 
 func room_point(n: String, u := 0.5, w := 0.5, y := 0.0) -> Vector3:
 	var r := room_named(n)
+	if r.is_empty(): return origin + Vector3(size.x * 0.5, y, size.y * 0.5)   # no such room in this house: its middle
 	var rc: Rect2 = r.rect
 	return origin + Vector3(rc.position.x + rc.size.x * u, r.floor * fh + y, rc.position.y + rc.size.y * w)
 
+
+const FLOOR_TOP := 0.02        # the finished floor stands this far above its storey line
 
 func _solid(a: Vector3, b: Vector3) -> void:
 	var s := CollisionShape3D.new()
@@ -321,7 +402,7 @@ func _room(r: Dictionary) -> void:
 	m.use(fl[0], fl[1], fl[2])
 	for q in _minus(rc, gap):
 		m.slab(origin + Vector3(q.position.x, y0 - 0.1, q.position.y), origin + Vector3(q.end.x, y0 + 0.02, q.end.y))
-		_solid(origin + Vector3(q.position.x, y0 - 0.12, q.position.y), origin + Vector3(q.end.x, y0 + 0.02, q.end.y))
+		_solid(origin + Vector3(q.position.x, y0 - 0.12, q.position.y), origin + Vector3(q.end.x, y0 + FLOOR_TOP, q.end.y))
 	m.use(Color(0.8, 0.79, 0.75), 9, 0.9)
 	for q in _minus(rc, ch):
 		m.slab(origin + Vector3(q.position.x, y1, q.position.y), origin + Vector3(q.end.x, y1 + 0.03, q.end.y))
@@ -332,8 +413,10 @@ func _room(r: Dictionary) -> void:
 	if r.name == "garage": c.z += 1.6
 	m.use(Color(0.5, 0.5, 0.5), 0, 0.3, 0.9).cyl(c - Vector3(0, 0.015, 0), 0.17, 0.03, 24)
 	m.use(Color(1.0, 0.86, 0.66), 21, 0.6, 0.0, 2.4).cyl(c - Vector3(0, 0.05, 0), 0.14, 0.05, 24, 0.15)
-	if r.name in ["living", "kitchen", "hall", "main bedroom", "landing", "kids' room", "garage", "den", "front bedroom"]:
-		lamps.append([c - Vector3(0, 0.2, 0), rooms.find(r), 1.0])
+	# every room has a ceiling light; the small and the rough ones get a dimmer bulb
+	var bulb: float = {"bathroom": 0.8, "cloakroom": 0.6, "box room": 0.7, "store": 0.5, "nursery": 0.7, "laundry": 0.75,
+			"furnace room": 0.55, "workshop": 0.8, "coal store": 0.35, "cellar": 0.55, "back hall": 0.8, "study": 0.8}.get(r.name, 1.0)
+	lamps.append([c - Vector3(0, 0.2, 0), rooms.find(r), bulb])
 
 
 func _minus(r: Rect2, h: Rect2) -> Array:
@@ -359,7 +442,9 @@ func _opening(o: Array, g0: Vector3i) -> void:
 	lo[axis] = int(round(plane * 4)); hi[axis] = lo[axis] + 1
 	lo[other] = int(round((o[4] - w * 0.5) * 4)); hi[other] = int(round((o[4] + w * 0.5) * 4))
 	lo.y = int(round(y0 * 4)); hi.y = int(round((y0 + h) * 4))
-	lo += g0; hi += g0
+	# g0 is the bottom of the dug-out house; openings are measured from the street
+	var up := Vector3i(0, fc * below, 0)
+	lo += g0 + up; hi += g0 + up
 	var outer := plane < 0.01 or absf(plane - (size.x if axis == 0 else size.y)) < 0.01
 	var outward := -1.0 if plane < 0.01 else 1.0
 	var pos := origin + (Vector3(plane, y0, o[4]) if axis == 0 else Vector3(o[4], y0, plane))
@@ -395,12 +480,41 @@ func _opening(o: Array, g0: Vector3i) -> void:
 		n.build()
 		windows.append(n)
 		sim.set_faces(axis, lo, hi, 0.01)
+		if int(o[1]) < 0 and outer:
+			# Below the grass a window looks into a well: a shaft lined with
+			# steel, with a grate over it at lawn level. The fire needs to know
+			# the shaft is there, or venting the window would do nothing.
+			sim.open_well(axis, lo, hi, outward)
+			var k := bat("trim")
+			var mid := origin + (Vector3(plane + outward * (W + 0.36), 0.0, o[4]) if axis == 0 else Vector3(o[4], 0.0, plane + outward * (W + 0.36)))
+			k.at(Transform3D(Basis(Vector3.UP, PI * 0.5 if axis == 0 else 0.0), mid))
+			k.ext = 1.0
+			k.use(Color(0.2, 0.21, 0.22), 0, 0.45, 0.6)
+			var hw := w * 0.5 + 0.18
+			for s in [-1, 1]:
+				k.slab(Vector3(s * hw - 0.03, 0.0, -0.36), Vector3(s * hw + 0.03, 0.05, 0.36), 0.004)
+				k.slab(Vector3(-hw, 0.0, s * 0.33 - 0.03), Vector3(hw, 0.05, s * 0.33 + 0.03), 0.004)
+			var bars := int(hw * 2.0 / 0.085)
+			for i in range(1, bars): k.slab(Vector3(-hw + i * hw * 2.0 / bars - 0.012, 0.012, -0.33), Vector3(-hw + i * hw * 2.0 / bars + 0.012, 0.04, 0.33), 0.0)
+			k.use(Color(0.015, 0.015, 0.018), 0, 0.95)
+			k.slab(Vector3(-hw + 0.02, 0.004, -0.32), Vector3(hw - 0.02, 0.012, 0.32), 0.0)
+			k.ext = 0.0
 	elif o[0] == "door":
 		var d := Door.new()
 		d.sim = sim; d.sfx = sfx; d.axis = axis; d.width = w; d.height = h; d.kind = o[8]; d.cells_a = lo; d.cells_b = hi
-		d.position = pos + Vector3(0, 0.02, 0)
+		d.position = pos
 		add_child(d)
 		d.build(Looks.surf, plan.door if o[8] == "exterior" else (Color(0.74, 0.74, 0.71) if o[8] == "garage" else Color(0.8, 0.79, 0.75)))
+		d.life *= door_life
+		# The door between a garage and the house is a fire door, as the building
+		# code has it: solid, self-closing, and good for far longer than the rest.
+		if o[8] == "interior":
+			for r in rooms:
+				if r.name != "garage" or r.floor != int(o[1]): continue
+				var q: Rect2 = r.rect
+				var on_wall := (absf(plane - q.position.x) < 0.01 or absf(plane - q.end.x) < 0.01) if axis == 0 else (absf(plane - q.position.y) < 0.01 or absf(plane - q.end.y) < 0.01)
+				var along := (float(o[4]) > q.position.y and float(o[4]) < q.end.y) if axis == 0 else (float(o[4]) > q.position.x and float(o[4]) < q.end.x)
+				if on_wall and along: d.life *= 2.2
 		doors.append(d)
 	else:
 		sim.set_faces(axis, lo, hi, 1.0)
@@ -428,7 +542,10 @@ func _stairs(st: Rect2, base := 0) -> void:
 		var z := origin.z + foot_z + step_z * i + (0.0 if up else run)
 		var y := b0 + rise * (i + 1)
 		m.use(Color(0.36, 0.22, 0.12), 7, 0.4).slab(Vector3(x0, y - 0.035, z - run - 0.005), Vector3(x1, y, z + 0.025), 0.006)
-		m.use(plan.trim, 0, 0.45).slab(Vector3(x0 + 0.02, y - rise, z - run), Vector3(x1 - 0.02, y - 0.03, z - run + 0.03), 0.0)
+		# The riser stands at the near edge of its own tread, from the tread below
+		# up to this one. (They used to be drawn a whole step back and a whole step
+		# down: open gaps from in front, white boards hanging in the air from behind.)
+		m.use(plan.trim, 0, 0.45).slab(Vector3(x0 + 0.02, y - rise, z - 0.03), Vector3(x1 - 0.02, y - 0.03, z), 0.0)
 		m.use(Color(0.4, 0.1, 0.07), 8, 1.0).slab(Vector3(x0 + 0.18, y - 0.01, z - run), Vector3(x1 - 0.18, y + 0.008, z + 0.028), 0.0)
 		m.use(plan.trim, 0, 0.45)
 		for k in 2: m.cyl(Vector3(x0 + 0.03, y + 0.42, z - run * (0.25 + 0.5 * k)), 0.012, 0.84, 6)
@@ -442,10 +559,38 @@ func _stairs(st: Rect2, base := 0) -> void:
 	for i in n:
 		var z := origin.z + foot_z + step_z * i + (0.0 if up else run)
 		m.slab(Vector3(x0 - 0.01, b0, minf(z - run, z)), Vector3(x0 + 0.02, b0 + rise * (i + 1) - 0.02, maxf(z - run, z)), 0.0)
+	# The underside. A flight over another flight shows its belly to everyone
+	# climbing the one below, so it gets a plastered soffit; the lowest flight has
+	# its end boxed in instead, as the cupboard under the stairs.
+	var z_foot := origin.z + foot_z
+	var z_head := origin.z + foot_z + st.size.y * (-1.0 if up else 1.0)
+	var drop := 0.24
+	var lowest := base <= -below
+	var y_cut := b0 if lowest else b0 - 0.1          # where the soffit meets the floor it starts from
+	var u_cut := clampf((y_cut - (b0 - drop)) / fh, 0.0, 1.0)
+	var sa := Vector3(0, y_cut, lerpf(z_foot, z_head, u_cut))
+	var sb := Vector3(0, b0 + fh - drop, z_head)
+	m.use(plan.trim, 0, 0.6)
+	m.quad(Vector3(x0, sa.y, sa.z), Vector3(x1, sa.y, sa.z), Vector3(x1, sb.y, sb.z), Vector3(x0, sb.y, sb.z))
+	m.quad(Vector3(x0, sb.y, sb.z), Vector3(x1, sb.y, sb.z), Vector3(x1, sa.y, sa.z), Vector3(x0, sa.y, sa.z))
+	if lowest:
+		m.slab(Vector3(x0 - 0.01, b0, minf(z_head, z_head + step_z * 0.1)), Vector3(x1, b0 + fh - 0.1, maxf(z_head, z_head + step_z * 0.1)), 0.0)
+		_solid(Vector3(x0 - 0.01, b0, minf(z_head, z_head + step_z * 0.1)), Vector3(x1, b0 + fh - 0.1, maxf(z_head, z_head + step_z * 0.1)))
+		# its door, in the side, under the high end
+		var dz := z_head - step_z * 2.6
+		m.use(plan.trim.darkened(0.06), 0, 0.5).slab(Vector3(x0 - 0.022, b0 + 0.1, dz - 0.36), Vector3(x0 - 0.008, b0 + 1.36, dz + 0.36), 0.004)
+		m.use(plan.trim, 0, 0.5).slab(Vector3(x0 - 0.03, b0 + 0.2, dz - 0.27), Vector3(x0 - 0.02, b0 + 1.26, dz + 0.27), 0.006)
+		m.use(Color(0.6, 0.55, 0.4), 0, 0.3, 0.9).ball(Vector3(x0 - 0.05, b0 + 0.8, dz + 0.29), Vector3(0.022, 0.022, 0.022), 8, 6)
+	# Between a ceiling and the floor above there is no wall lining, and where
+	# the well cuts through that band you were looking at the back of the brick.
+	m.use(plan.trim, 0, 0.6).slab(Vector3(x1 - 0.004, b0 + fh - 0.42, origin.z + st.position.y), Vector3(origin.x + st.end.x + 0.01, b0 + fh + 0.03, origin.z + st.end.y), 0.0)
 	# ramp collision, side guard, landing rail
-	# The ramp you actually walk on. It runs from the floor to the landing and
-	# 0.9 m further under the floor at the foot: a body that walks slopes cannot
-	# step up a ledge, so the bottom edge must never stand proud of the floor.
+	# The ramp you actually walk on. Its top face runs exactly from the floor at
+	# the foot to the landing at the head, and a little further down at the foot
+	# so the leading edge is under the floor rather than standing proud of it.
+	# How much further depends on what is under there: the lowest flight has
+	# ground to bury 0.9 m in, but an upper one has only the thickness of a
+	# floor, and anything longer comes out of the ceiling below at head height.
 	var head_z := origin.z + foot_z + st.size.y * (-1.0 if up else 1.0)
 	var ang := atan2(fh, st.size.y)
 	var sg := 1.0 if up else -1.0
@@ -453,17 +598,23 @@ func _stairs(st: Rect2, base := 0) -> void:
 	var down := Vector3(0.0, -sin(ang), cos(ang) * sg)           # along it, towards the foot
 	var s := CollisionShape3D.new()
 	var bx := BoxShape3D.new()
-	bx.size = Vector3(st.size.x, 0.2, sqrt(st.size.y * st.size.y + fh * fh) + 0.9)
+	var bury := 0.9 if base <= -below else 0.14
+	bx.size = Vector3(st.size.x, 0.2, sqrt(st.size.y * st.size.y + fh * fh) + bury)
 	s.shape = bx
 	s.rotation.x = ang * sg
-	s.position = Vector3((x0 + x1) * 0.5, b0 + fh * 0.5, origin.z + st.get_center().y) + down * 0.45 - up_n * 0.1
+	# FLOOR_TOP: a floor's walking surface is its finish, 2 cm above the storey
+	# line, and the ramp has to meet that, not the line. Two centimetres short
+	# and the edge of the hole in the floor is a kerb at the top of every flight;
+	# a body coming up a slope meets a kerb at too steep an angle to ride over.
+	s.position = Vector3((x0 + x1) * 0.5, b0 + fh * 0.5 + FLOOR_TOP + 0.006, origin.z + st.get_center().y) + down * (bury * 0.5) - up_n * 0.1
 	body.add_child(s)
 	# The ramp arrives flush with the landing, so the only thing wanted at the
-	# head is a sliver of floor outside the well, in case the hole's own edge
-	# falls short. It must never overhang the ramp: that would be a ledge again.
-	var lip := head_z - step_z * 0.02
-	_solid(Vector3(x0 - 0.02, b0 + fh - 0.1, minf(lip, lip - step_z * 0.5)),
-			Vector3(x1 + 0.02, b0 + fh, maxf(lip, lip - step_z * 0.5)))
+	# head is a strip of floor outside the well, in case the hole's own edge
+	# falls short. Outside: step_z points up the flight, so the strip runs from
+	# the head onward. (It used to run the other way, back over the ramp, and
+	# that 10 cm of overhang stopped everyone one step from the top.)
+	_solid(Vector3(x0 - 0.02, b0 + fh - 0.1, minf(head_z, head_z + step_z * 2.0)),
+			Vector3(x1 + 0.02, b0 + fh + FLOOR_TOP, maxf(head_z, head_z + step_z * 2.0)))
 	_solid(Vector3(x0 - 0.05, b0, origin.z + minf(st.position.y, st.end.y)), Vector3(x0 + 0.03, b0 + fh - 0.3, origin.z + minf(st.position.y, st.end.y) + st.size.y * 0.7))
 	flights.append([Vector3((x0 + x1) * 0.5, b0 + 0.06, origin.z + foot_z - step_z * 2.2),
 			Vector3((x0 + x1) * 0.5, b0 + fh + 0.06, head_z + step_z * 2.2)])
@@ -566,8 +717,12 @@ func _roof(g0: Vector3i, gs: Vector3i) -> void:
 		var a := Vector3(e[0], y, origin.z - 0.1)
 		var b := Vector3(e[0], y, origin.z + size.y + 0.1)
 		var t := Vector3(e[0], y + rh, c.z)
-		if e[1] > 0: k.tri(a, t, b)
-		else: k.tri(b, t, a)
+		# Both faces. The outer one was wound the wrong way round, so from the
+		# street it was culled and you looked through the end of the house at the
+		# underside of the far slope; the inner one is for when the roof has burnt
+		# open and you can see into the loft.
+		k.tri(a, t, b)
+		k.tri(b, t, a)
 	k.use(Color(0.12, 0.12, 0.12), 0, 0.8)
 	for e in [origin.x - W, origin.x + size.x + W]:
 		for i in 5: k.box(Vector3(e, y + rh * 0.42 + i * 0.09, c.z), Vector3(0.05, 0.05, 0.6), 0.004)
@@ -576,10 +731,46 @@ func _roof(g0: Vector3i, gs: Vector3i) -> void:
 	k.use(Color(0.4, 0.39, 0.37), 10, 0.9).slab(Vector3(origin.x + 1.12, y + rh + 0.8, c.z - 1.58), Vector3(origin.x + 2.03, y + rh + 0.9, c.z - 0.82), 0.01)
 	# roof covering takes part in the fire once the ceiling below has gone
 	for z in range(-1, gs.z / 2 + 1):
-		var cy := int((y + rh - absf((z + 0.5) * 0.5 - ridge) * 0.52) / 0.25)
+		var cy := int((y + rh - absf((z + 0.5) * 0.5 - ridge) * 0.52) / 0.25) + sim.dug
 		for x in range(-1, gs.x / 2 + 1):
 			for dy in [0, -1]: sim.put_fuel(Vector3i(g0.x / 2 + x, cy + dy, g0.z / 2 + z), 0.35, 370.0, 0.6, 1.0)
 	_solid(Vector3(origin.x, y - 0.05, origin.z), Vector3(origin.x + size.x, y + 0.15, origin.z + size.y))
+
+
+## Fuel on the floor, and what it came out of. The pool is drawn as a run of
+## overlapping puddles, never a rectangle, and every cell under it is liquid
+## fuel: it lights from a spark, burns for minutes, and water will not hold it.
+func _spill(sp: Dictionary, sd: int) -> void:
+	var r := room_named(sp.room)
+	var y: float = r.floor * fh
+	var p := Props.new()
+	p.sim = sim
+	p.body = body
+	p.pid = 50000
+	p.rng.seed = sd * 31 + 5
+	p.b = bat("room_" + str(sp.room))
+	for d in sp.get("drums", []):
+		p.place(origin + Vector3(d[0], y + 0.02, d[1]), int(d[2]))
+		p.drum([Color(0.1, 0.16, 0.3), Color(0.5, 0.06, 0.04), Color(0.1, 0.1, 0.1), Color(0.12, 0.28, 0.16)][p.rng.randi() % 4], bool(d[3]))
+	for d in sp.get("cans", []):
+		p.place(origin + Vector3(d[0], y + 0.02, d[1]), int(d[2]))
+		p.jerrycan()
+	var a: Array = sp.at
+	var lo := Vector2(a[0], a[1])
+	var hi := Vector2(a[2], a[3])
+	var m := bat("room_" + str(sp.room))
+	m.at(Transform3D.IDENTITY)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = sd * 17 + 3
+	var n := int(clampf((hi.x - lo.x) * (hi.y - lo.y) * 1.6, 6, 26))
+	for i in n:
+		var c := Vector2(rng.randf_range(lo.x, hi.x), rng.randf_range(lo.y, hi.y))
+		var rad := minf(rng.randf_range(0.35, 0.8), minf(minf(c.x - lo.x, hi.x - c.x), minf(c.y - lo.y, hi.y - c.y)) + 0.3)
+		if rad < 0.2: continue
+		# wet, near black, with the faint colours fuel has on concrete
+		m.use(Color(0.035, 0.03, 0.04).lerp(Color(0.06, 0.045, 0.09), rng.randf()), 0, 0.04, 0.35)
+		m.cyl(origin + Vector3(c.x, y + 0.023 + i * 0.0006, c.y), rad, 0.004, 22)
+		sim.fuel_box(origin + Vector3(c.x - rad * 0.8, y, c.y - rad * 0.8), origin + Vector3(c.x + rad * 0.8, y + 0.25, c.y + rad * 0.8), 0.95, 70.0, 1.0, 0.25)
 
 
 func _furnish(which: String, sd: int) -> void:
@@ -608,11 +799,9 @@ func _furnish(which: String, sd: int) -> void:
 		go.call("dining", 0.5, 4.42, 0); p.plant()
 		go.call("dining", 2.75, 0.09, 0); p.curtains(2.0, 1.25, 0.75)
 		go.call("kitchen", 7.0, 0.42, 0); p.counter(1.9, true)
-		go.call("kitchen", 5.98, 0.42, 0); p.counter(0.1)
-		go.call("kitchen", 5.93, 2.95, 3); p.fridge()
 		go.call("kitchen", 9.55, 2.92, 2); p.counter(0.8); p.wall_cabinet(0.8)
 		go.call("kitchen", 8.76, 3.05, 2); p.stove(); p.hood()
-		go.call("kitchen", 7.95, 3.05, 2); p.counter(0.85); p.wall_cabinet(0.85)
+		go.call("kitchen", 7.95, 3.03, 2); p.fridge()
 		go.call("laundry", 11.0, 0.45, 0); p.washer()
 		go.call("laundry", 13.4, 0.42, 0); p.counter(1.0, true)
 		go.call("laundry", 13.6, 2.6, 1); p.boxes()
@@ -649,68 +838,116 @@ func _furnish(which: String, sd: int) -> void:
 		go.call("kids' room", 13.72, 5.6, 1); p.dresser(1.0)
 		go.call("kids' room", 11.25, 9.92, 2); p.curtains(2.0, 1.25, 0.75)
 	elif which == "terrace":
-		go.call("living", 1.1, 8.2, 3); p.sofa(1.8)
-		go.call("living", 2.9, 8.2, 1); p.rug(2.2, 1.7, Color(0.36, 0.16, 0.12)); p.coffee_table()
-		go.call("living", 4.12, 10.1, 1); p.tv()
-		go.call("living", 0.62, 10.6, 0); p.bookcase(1.0)
-		go.call("living", 3.6, 11.9, 2); p.curtains(1.9, 1.1, 0.75)
-		go.call("living", 0.55, 6.6, 0); p.plant()
+		# ground: front room, back room knocked through to it, kitchen behind
+		go.call("living", 0.55, 8.8, 3); p.sofa(1.8)
+		go.call("living", 1.9, 8.8, 1); p.rug(2.2, 1.7, Color(0.36, 0.16, 0.12)); p.coffee_table()
+		go.call("living", 4.18, 7.7, 1); p.tv()
+		go.call("living", 0.62, 10.75, 2); p.bookcase(1.0)
+		go.call("living", 3.6, 10.47, 2); p.sofa(1.0)
+		go.call("living", 0.35, 6.85, 0); p.plant()
+		go.call("living", 2.25, 10.9, 2); p.curtains(1.8, 1.2, 0.75)
+		go.call("living", 0.1, 7.6, 3); p.picture()
 		go.call("dining", 2.2, 4.8, 0); p.rug(2.4, 1.9, Color(0.22, 0.26, 0.3)); p.dining(4)
-		go.call("dining", 0.45, 3.42, 0); p.bookcase(0.9, 1.5)
-		go.call("kitchen", 1.1, 0.42, 0); p.counter(1.9, true)
-		go.call("kitchen", 2.6, 0.42, 0); p.counter(0.9); p.wall_cabinet(0.9)
-		go.call("kitchen", 3.6, 0.45, 0); p.stove(); p.hood()
-		go.call("kitchen", 6.9, 0.45, 0); p.fridge()
-		go.call("kitchen", 5.3, 3.08, 2); p.counter(1.4)
-		go.call("hall", 4.72, 11.4, 3); p.nightstand(true)
-		go.call("hall", 4.6, 7.4, 3); p.picture()
-		go.call("main bedroom", 1.5, 8.6, 3); p.bed(1.55, Color(0.3, 0.34, 0.44))
-		go.call("main bedroom", 0.45, 9.9, 3); p.nightstand()
-		go.call("main bedroom", 3.9, 7.2, 1); p.wardrobe(1.3)
-		go.call("main bedroom", 1.2, 11.9, 2); p.curtains(1.6, 1.1, 0.8)
-		go.call("back bedroom", 2.1, 4.6, 0); p.bed(1.3, Color(0.42, 0.3, 0.26))
-		go.call("back bedroom", 0.5, 3.5, 3); p.dresser(0.9)
-		go.call("bathroom", 1.0, 1.4, 1); p.bath()
-		go.call("bathroom", 3.1, 0.45, 0); p.basin()
-		go.call("bathroom", 4.4, 0.5, 0); p.toilet()
-		go.call("landing", 4.72, 7.2, 3); p.bookcase(0.9, 1.4)
-		go.call("kids\' room", 1.4, 8.4, 3); p.bed(1.0, Color(0.26, 0.4, 0.5))
-		go.call("kids\' room", 2.9, 7.0, 1); p.toys()
-		go.call("kids\' room", 0.5, 10.4, 0); p.dresser(0.9)
-		go.call("kids\' room", 1.4, 11.9, 2); p.curtains(1.4, 1.0, 0.8)
-		go.call("nursery", 2.0, 4.7, 0); p.crib()
-		go.call("nursery", 0.5, 3.5, 3); p.nightstand()
-		go.call("den", 1.6, 0.5, 0); p.desk()
-		go.call("den", 4.2, 0.45, 0); p.bookcase(1.5)
-		go.call("den", 6.3, 1.8, 1); p.sofa(1.0)
-		go.call("top landing", 4.72, 7.2, 3); p.boxes()
+		go.call("dining", 0.33, 4.8, 3); p.dresser(1.2)
+		go.call("dining", 4.25, 3.75, 1); p.bookcase(0.9, 1.5)
+		go.call("dining", 0.1, 3.6, 3); p.picture()
+		go.call("kitchen", 1.27, 0.41, 0); p.counter(2.3, true)
+		go.call("kitchen", 2.82, 0.41, 0); p.stove(); p.hood()
+		go.call("kitchen", 0.46, 1.6, 3); p.fridge()
+		go.call("kitchen", 2.95, 2.59, 2); p.counter(1.4); p.wall_cabinet(1.4)
+		go.call("cloakroom", 6.4, 0.4, 0); p.toilet()
+		go.call("cloakroom", 6.59, 1.4, 1); p.basin()
+		go.call("hall", 6.71, 9.6, 1); p.nightstand(true)
+		go.call("hall", 4.6, 7.6, 3); p.picture()
+		go.call("hall", 4.6, 3.4, 3); p.picture()
+		# first floor
+		go.call("main bedroom", 1.15, 9.2, 3); p.bed(1.55, Color(0.3, 0.34, 0.44))
+		go.call("main bedroom", 0.29, 8.05, 3); p.nightstand()
+		go.call("main bedroom", 0.29, 10.35, 3); p.nightstand()
+		go.call("main bedroom", 1.2, 6.88, 0); p.wardrobe(1.3)
+		go.call("main bedroom", 4.17, 9.6, 1); p.dresser(1.0)
+		go.call("main bedroom", 3.0, 9.2, 0); p.rug(1.4, 2.2, Color(0.5, 0.46, 0.4))
+		go.call("main bedroom", 2.25, 10.9, 2); p.curtains(1.6, 1.1, 0.8)
+		go.call("back bedroom", 1.3, 4.15, 0); p.bed(1.3, Color(0.42, 0.3, 0.26))
+		go.call("back bedroom", 0.33, 5.8, 3); p.dresser(0.9)
+		go.call("back bedroom", 3.1, 6.09, 2); p.desk()
+		go.call("box room", 1.15, 0.75, 3); p.bed(1.0, Color(0.34, 0.36, 0.3))
+		go.call("box room", 1.0, 2.65, 2); p.boxes()
+		go.call("box room", 2.6, 2.75, 2); p.bookcase(0.9, 1.4)
+		go.call("bathroom", 5.75, 10.52, 2); p.bath()
+		go.call("bathroom", 6.57, 9.3, 1); p.toilet()
+		go.call("landing", 6.75, 1.5, 1); p.bookcase(0.9, 1.4)
+		go.call("landing", 4.85, 0.4, 0); p.plant()
+		go.call("landing", 4.6, 3.2, 3); p.picture()
+		# top floor
+		go.call("kids' room", 1.15, 9.6, 3); p.bed(1.0, Color(0.26, 0.4, 0.5))
+		go.call("kids' room", 3.0, 8.2, 0); p.rug(2.0, 1.6, Color(0.25, 0.36, 0.5)); p.toys()
+		go.call("kids' room", 1.2, 6.83, 0); p.dresser(0.9)
+		go.call("kids' room", 3.6, 10.59, 2); p.desk()
+		go.call("kids' room", 4.25, 9.6, 1); p.bookcase(1.0, 1.3)
+		go.call("kids' room", 2.25, 10.9, 2); p.curtains(1.4, 1.0, 0.8)
+		go.call("nursery", 1.4, 3.46, 0); p.crib()
+		go.call("nursery", 0.33, 5.6, 3); p.dresser(1.0)
+		go.call("nursery", 2.6, 5.95, 2); p.sofa(1.0)
+		go.call("nursery", 2.6, 4.6, 0); p.rug(1.9, 1.5, Color(0.55, 0.5, 0.36)); p.toys()
+		go.call("den", 1.4, 0.41, 0); p.desk()
+		go.call("den", 1.6, 2.75, 2); p.bookcase(1.5)
+		go.call("den", 0.55, 1.6, 3); p.sofa(1.0)
+		go.call("top landing", 6.65, 1.5, 1); p.boxes()
+		go.call("store", 6.75, 9.9, 1); p.bookcase(1.2, 1.8)
+		go.call("store", 4.82, 10.2, 3); p.tubs(3)
 	elif which == "cellar":
-		go.call("living", 1.6, 6.4, 3); p.sofa(1.9)
-		go.call("living", 3.6, 6.4, 1); p.rug(2.3, 1.8, Color(0.38, 0.18, 0.14)); p.coffee_table()
-		go.call("living", 6.2, 8.2, 1); p.tv()
-		go.call("living", 0.6, 8.6, 0); p.bookcase(1.1)
-		go.call("living", 2.6, 8.92, 2); p.curtains(1.9, 1.15, 0.8)
-		go.call("kitchen", 1.2, 0.42, 0); p.counter(2.0, true)
-		go.call("kitchen", 2.9, 0.45, 0); p.stove(); p.hood()
-		go.call("kitchen", 5.9, 0.45, 0); p.fridge()
-		go.call("kitchen", 4.4, 4.38, 2); p.counter(1.6); p.wall_cabinet(1.6)
-		go.call("kitchen", 1.2, 2.6, 0); p.dining(4)
-		go.call("hall", 7.0, 8.5, 3); p.nightstand(true)
-		go.call("hall", 6.75, 5.0, 3); p.picture()
-		go.call("furnace room", 1.0, 0.6, 0); p.washer()
-		go.call("furnace room", 3.6, 0.6, 0); p.boxes()
-		go.call("furnace room", 4.3, 3.6, 1); p.tubs(3)
-		go.call("workshop", 1.4, 8.5, 2); p.workbench()
-		go.call("workshop", 4.2, 5.2, 1); p.bookcase(1.4, 1.8)
-		go.call("workshop", 0.7, 5.3, 0); p.stacks(1.1)
-		go.call("workshop", 2.6, 6.6, 0); p.heap(1.0, 0.9)
-		go.call("cellar stair", 11.4, 7.6, 1); p.tubs(2)
-		go.call("cellar stair", 6.0, 1.2, 0); p.boxes()
+		go.call("living", 0.55, 6.9, 3); p.sofa(2.0)
+		go.call("living", 2.4, 6.9, 1); p.rug(2.4, 1.8, Color(0.38, 0.18, 0.14)); p.coffee_table()
+		go.call("living", 5.18, 5.95, 1); p.tv()
+		go.call("living", 1.2, 9.45, 2); p.sofa(1.0)
+		go.call("living", 4.5, 9.75, 2); p.bookcase(1.1)
+		go.call("living", 0.35, 9.6, 0); p.plant()
+		go.call("living", 2.75, 9.9, 2); p.curtains(2.0, 1.2, 0.8)
+		go.call("hall", 7.21, 8.6, 1); p.nightstand(true)
+		go.call("hall", 5.6, 9.0, 3); p.picture()
+		go.call("bedroom", 10.85, 7.6, 1); p.bed(1.6, Color(0.3, 0.36, 0.44))
+		go.call("bedroom", 11.71, 6.45, 1); p.nightstand()
+		go.call("bedroom", 11.71, 8.75, 1); p.nightstand()
+		go.call("bedroom", 7.88, 8.6, 3); p.wardrobe(1.4)
+		go.call("bedroom", 9.75, 9.67, 2); p.dresser(1.1)
+		go.call("bedroom", 9.2, 7.6, 0); p.rug(1.4, 2.2, Color(0.46, 0.42, 0.38))
+		go.call("bedroom", 9.75, 9.9, 2); p.curtains(1.8, 1.2, 0.8)
+		go.call("kitchen", 1.25, 0.41, 0); p.counter(2.2, true)
+		go.call("kitchen", 2.75, 0.41, 0); p.stove(); p.hood()
+		go.call("kitchen", 0.46, 1.5, 3); p.fridge()
+		go.call("kitchen", 2.2, 2.9, 0); p.dining(4)
+		go.call("kitchen", 4.09, 1.65, 1); p.counter(1.0); p.wall_cabinet(1.0)
+		go.call("back hall", 4.83, 1.2, 3); p.dresser(0.9)
+		go.call("back hall", 4.6, 4.2, 3); p.picture()
+		go.call("bathroom", 11.52, 1.25, 1); p.bath()
+		go.call("bathroom", 9.6, 0.4, 0); p.toilet()
+		go.call("bathroom", 10.2, 2.09, 2); p.basin()
+		go.call("study", 9.2, 2.91, 0); p.desk()
+		go.call("study", 8.25, 4.0, 3); p.bookcase(1.4)
+		go.call("study", 11.45, 3.45, 1); p.sofa(1.0)
+		# below
+		go.call("furnace room", 3.5, 0.5, 0); p.furnace()
+		go.call("furnace room", 2.3, 0.42, 0); p.water_heater()
+		go.call("furnace room", 0.35, 1.2, 3); p.boxes()
+		go.call("furnace room", 0.4, 3.9, 3); p.tubs(3)
+		go.call("workshop", 0.4, 7.5, 3); p.workbench()
+		go.call("workshop", 1.7, 5.25, 0); p.bookcase(1.4, 1.8)
+		go.call("workshop", 2.4, 9.55, 2); p.stacks(1.1)
+		go.call("cellar", 4.85, 5.6, 3); p.boxes()
+		go.call("cellar", 5.2, 9.6, 2); p.tubs(3)
+		go.call("cellar", 4.75, 0.9, 3); p.bookcase(1.2, 1.8)
+		go.call("laundry", 8.8, 5.4, 0); p.washer()
+		go.call("laundry", 11.68, 8.2, 1); p.tubs(3)
+		go.call("laundry", 10.4, 9.59, 2); p.counter(1.2, true)
+		go.call("coal store", 9.0, 0.37, 0); p.boxes()
+		go.call("coal store", 11.2, 1.4, 0); p.heap(1.1, 0.9)
+		go.call("coal store", 11.6, 3.6, 1); p.stacks(1.2)
 	else:
 		go.call("living", 2.7, 8.42, 2); p.sofa(2.1)
 		go.call("living", 0.62, 6.7, 3); p.sofa(1.0)
 		go.call("living", 2.7, 6.9, 0); p.rug(2.6, 1.9, Color(0.22, 0.3, 0.3)); p.coffee_table()
-		go.call("living", 4.7, 4.35, 0); p.tv()
+		go.call("living", 4.35, 4.35, 0); p.tv()
 		go.call("living", 0.75, 4.28, 0); p.bookcase(1.1)
 		go.call("living", 5.42, 6.4, 1); p.plant()
 		go.call("living", 2.25, 8.92, 2); p.curtains(2.0, 1.25, 0.75)
@@ -736,7 +973,7 @@ func _furnish(which: String, sd: int) -> void:
 		go.call("den", 7.75, 8.92, 2); p.curtains(1.5, 1.25, 0.75)
 		go.call("front bedroom", 11.4, 7.85, 2); p.bed(1.5, Color(0.26, 0.34, 0.42))
 		go.call("front bedroom", 10.25, 8.55, 2); p.nightstand()
-		go.call("front bedroom", 13.6, 5.9, 1); p.dresser(1.0)
+		go.call("front bedroom", 13.67, 6.15, 1); p.dresser(1.0)
 		go.call("front bedroom", 9.92, 6.5, 3); p.wardrobe(1.3)
 		go.call("front bedroom", 11.75, 8.92, 2); p.curtains(2.0, 1.25, 0.75)
 
@@ -769,61 +1006,187 @@ func _process(_dt: float) -> void:
 			if ceil_heat[i] > 75.0 + float((x * 7 + z * 13) % 40):
 				ceil_heat[i] = -1.0
 				vents += 1
-				var c := g0 + Vector3i(x * 4, fc * (floors + below), z * 4)
+				var c := g0 + Vector3i(x * 4, fc * floors, z * 4)   # g0 here is at street level
 				sim.set_faces(1, c, c + Vector3i(4, 0, 4), 0.85)
 
 ## Everything the family never threw away. It is fuel, and it is in your way.
 ##
-## Piles go along the walls first, the way they really accumulate, and are kept
-## clear of doorways so a room never becomes impossible — only slow.
+## Piles go along the walls first, the way they really accumulate. Each one is
+## tried against the room before it is put down: it has to sit inside the
+## walls, clear of every doorway and of the stair, off the furniture and off
+## the last pile, and not stand in front of a window it would cover. A pile
+## that fails any of that is not placed, so a hoarded room is slow, never shut.
 func _clutter(sd: int) -> void:
 	var p := Props.new()
 	p.sim = sim
 	p.body = body
+	p.pid = 100000
 	p.rng.seed = sd * 7919 + 13
-	var ways: Array[Vector3] = []
+	# what is already standing, as boxes in house coordinates: [lo, hi]
+	var taken: Array = []
+	for c in body.get_children():
+		if not (c is CollisionShape3D and c.has_meta("pid") and c.shape is BoxShape3D): continue
+		var half: Vector3 = c.shape.size * 0.5
+		var bx: Basis = c.transform.basis
+		var ext := Vector3(absf(bx.x.x) * half.x + absf(bx.z.x) * half.z, half.y, absf(bx.x.z) * half.x + absf(bx.z.z) * half.z)
+		taken.append([c.position - origin - ext, c.position - origin + ext])
+	# where nothing may stand: a body's depth either side of every way through
+	var keep: Array = []
 	for o in plan.openings:
-		if o[0] == "window": continue
-		var y: float = o[1] * fh
-		if o[2] == 0: ways.append(origin + Vector3(o[3], y, o[4]))
-		else: ways.append(origin + Vector3(o[4], y, o[3]))
-	var well := Rect2()
-	if plan.stairs.size.x > 0.0: well = (plan.stairs as Rect2).grow(1.3) # nobody blocks their own stairs
+		var y: float = float(o[1]) * fh
+		var w: float = float(o[5]) * 0.5 + 0.05
+		var tall: bool = o[0] != "window"
+		var deep := 0.95 if tall else 0.6
+		var lo := Vector3(float(o[3]) - deep, y + (0.0 if tall else float(o[6]) + 0.25), float(o[4]) - w)
+		var hi := Vector3(float(o[3]) + deep, y + (2.0 if tall else float(o[6]) + float(o[7])), float(o[4]) + w)
+		if o[2] == 2:
+			lo = Vector3(float(o[4]) - w, lo.y, float(o[3]) - deep)
+			hi = Vector3(float(o[4]) + w, hi.y, float(o[3]) + deep)
+		keep.append([lo, hi])
+	if plan.stairs.size.x > 0.0: # nobody blocks their own stairs, at either end or alongside
+		var st: Rect2 = (plan.stairs as Rect2).grow_individual(1.6, 1.4, 0.1, 1.4)
+		keep.append([Vector3(st.position.x, -below * fh, st.position.y), Vector3(st.end.x, floors * fh, st.end.y)])
+	var hits := func(lo: Vector3, hi: Vector3, set: Array, grow: float) -> bool:
+		for b in set:
+			if lo.x < b[1].x + grow and hi.x > b[0].x - grow and lo.z < b[1].z + grow and hi.z > b[0].z - grow and lo.y < b[1].y and hi.y > b[0].y: return true
+		return false
 	for r in rooms:
 		var rc: Rect2 = r.rect
 		var area: float = rc.size.x * rc.size.y
-		if r.name in ["hall", "landing"]: area *= 0.45          # you still have to get down the hall
-		var want := int(round(area * clutter * 0.3))
-		var put: Array[Vector3] = []
+		if r.name in ["hall", "landing", "top landing", "back hall"]: area *= 0.4   # you still have to get down the hall
+		# Things pile up where things are kept. A tidy family's boxes are in the
+		# garage and the cellar, not beside the television; it takes a hoarder
+		# to fill the rooms people live in, and the bathroom goes last of all.
+		var kept: bool = r.name in ["garage", "store", "box room", "cellar", "coal store", "laundry", "furnace room", "workshop", "den", "study"]
+		var share := 1.0 if kept else clampf((clutter - 0.34) / 0.36, 0.0, 1.0)
+		if r.name in ["bathroom", "cloakroom"]: share = clampf((clutter - 0.6) / 0.3, 0.0, 0.5)
+		var want := int(round(area * clutter * 0.3 * share))
+		var put := 0
 		var tries := 0
-		while put.size() < want and tries < want * 14 + 30:
+		var y0: float = r.floor * fh
+		# The room as a grid of places a body's centre can be, a tenth of a metre
+		# apart. Every way in and out has to stay joined to every other across it.
+		var g0 := rc.position + Vector2(T + WAY, T + WAY)
+		var gw := maxi(1, int((rc.size.x - 2.0 * (T + WAY)) / 0.1) + 1)
+		var gh := maxi(1, int((rc.size.y - 2.0 * (T + WAY)) / 0.1) + 1)
+		var grid := PackedByteArray()
+		grid.resize(gw * gh)
+		for bx in taken:
+			if bx[0].y < y0 + 1.7 and bx[1].y > y0 + 0.08: _block(grid, gw, gh, g0, bx[0], bx[1])
+		if plan.stairs.size.x > 0.0:
+			var well: Rect2 = plan.stairs
+			_block(grid, gw, gh, g0, Vector3(well.position.x, 0, well.position.y) - Vector3(WAY, 0, WAY) * 0.5, Vector3(well.end.x, 0, well.end.y) - Vector3(WAY, 0, WAY) * 0.5)
+		var ways := PackedInt32Array()
+		for o in plan.openings:
+			if o[0] == "window" or int(o[1]) != r.floor: continue
+			var at := Vector2(float(o[3]), float(o[4])) if o[2] == 0 else Vector2(float(o[4]), float(o[3]))
+			if not rc.grow(0.05).has_point(at): continue
+			ways.append(_cell(grid, gw, gh, g0, at))
+		for f in flights:
+			for e in f:
+				var at := Vector2(e.x - origin.x, e.z - origin.z)
+				if absf(e.y - y0) < 0.4 and rc.has_point(at): ways.append(_cell(grid, gw, gh, g0, at))
+		var need := _joined(grid, gw, gh, ways)
+		while put < want and tries < want * 24 + 40:
 			tries += 1
-			var along := p.rng.randf() < 0.72
-			var u := p.rng.randf()
-			var q: Vector3
-			if along:
-				var side := p.rng.randi() % 4
-				var edge := 0.42 + p.rng.randf() * 0.2
-				match side:
-					0: q = Vector3(rc.position.x + rc.size.x * u, 0, rc.position.y + edge)
-					1: q = Vector3(rc.position.x + rc.size.x * u, 0, rc.end.y - edge)
-					2: q = Vector3(rc.position.x + edge, 0, rc.position.y + rc.size.y * u)
-					_: q = Vector3(rc.end.x - edge, 0, rc.position.y + rc.size.y * u)
+			# what it is, and so how big, before where
+			var kind := p.rng.randi() % 3
+			var turns := p.rng.randi() % 4
+			var a := p.rng.randf_range(0.7, 1.1)
+			var b := p.rng.randf_range(0.6, 1.2)
+			var n := 2 + p.rng.randi() % 3
+			var hx := 0.26
+			var hz := 0.22
+			var top := b
+			match kind:
+				0:
+					hx = a * 0.55; hz = a * 0.45; top = minf(p.rng.randf_range(0.6, 1.1), 0.85)
+				2:
+					hx = 0.3; top = 0.34 * n
+			if turns % 2 == 1:
+				var sw := hx
+				hx = hz
+				hz = sw
+			var q: Vector2
+			if p.rng.randf() < (0.75 if clutter > 0.55 else 1.0): # against a wall, its back to it
+				match p.rng.randi() % 4:
+					0: q = Vector2(rc.position.x + rc.size.x * p.rng.randf(), rc.position.y + T + hz + 0.03)
+					1: q = Vector2(rc.position.x + rc.size.x * p.rng.randf(), rc.end.y - T - hz - 0.03)
+					2: q = Vector2(rc.position.x + T + hx + 0.03, rc.position.y + rc.size.y * p.rng.randf())
+					_: q = Vector2(rc.end.x - T - hx - 0.03, rc.position.y + rc.size.y * p.rng.randf())
 			else:
-				q = Vector3(rc.position.x + rc.size.x * (0.2 + 0.6 * u), 0, rc.position.y + rc.size.y * p.rng.randf_range(0.2, 0.8))
-			if well.has_point(Vector2(q.x, q.z)): continue
-			var w: Vector3 = origin + Vector3(q.x, r.floor * fh, q.z)
-			var ok := true
-			for d in ways:
-				if absf(d.y - w.y) < 0.5 and Vector2(d.x - w.x, d.z - w.z).length() < 1.35: ok = false; break
-			if ok:
-				for o2 in put:
-					if o2.distance_to(w) < 0.95: ok = false; break
-			if not ok: continue
-			put.append(w)
+				q = Vector2(rc.position.x + rc.size.x * p.rng.randf_range(0.2, 0.8), rc.position.y + rc.size.y * p.rng.randf_range(0.2, 0.8))
+			var lo := Vector3(q.x - hx, y0 + 0.02, q.y - hz)
+			var hi := Vector3(q.x + hx, y0 + 0.02 + top, q.y + hz)
+			if lo.x < rc.position.x + T + 0.02 or hi.x > rc.end.x - T - 0.02 or lo.z < rc.position.y + T + 0.02 or hi.z > rc.end.y - T - 0.02: continue
+			if hits.call(lo, hi, keep, 0.0) or hits.call(lo, hi, taken, 0.12): continue
+			var was := grid.duplicate()
+			_block(grid, gw, gh, g0, lo, hi)
+			if _joined(grid, gw, gh, ways) != need: # it would shut somebody in: not there
+				grid = was
+				continue
+			taken.append([lo, hi])
+			put += 1
 			p.b = bat("room_" + r.name)
-			p.place(w + Vector3(0, 0.02, 0), p.rng.randi() % 4)
-			match p.rng.randi() % 3:
-				0: p.heap(p.rng.randf_range(0.7, 1.1), p.rng.randf_range(0.6, 1.1))
-				1: p.stacks(p.rng.randf_range(0.6, 1.2))
-				_: p.tubs(2 + p.rng.randi() % 3)
+			p.place(origin + Vector3(q.x, y0 + 0.02, q.y), turns)
+			match kind:
+				0: p.heap(a, top)
+				1: p.stacks(b)
+				_: p.tubs(n)
+
+
+## Half the width a firefighter in kit needs to get through, with a little over.
+const WAY := 0.36
+
+
+## Marks the cells a body's centre cannot be because of a box from lo to hi.
+func _block(grid: PackedByteArray, gw: int, gh: int, g0: Vector2, lo: Vector3, hi: Vector3) -> void:
+	var x0 := maxi(0, int(ceil((lo.x - WAY - g0.x) / 0.1)))
+	var x1 := mini(gw - 1, int(floor((hi.x + WAY - g0.x) / 0.1)))
+	var z0 := maxi(0, int(ceil((lo.z - WAY - g0.y) / 0.1)))
+	var z1 := mini(gh - 1, int(floor((hi.z + WAY - g0.y) / 0.1)))
+	for z in range(z0, z1 + 1):
+		for x in range(x0, x1 + 1): grid[z * gw + x] = 1
+
+
+## The free cell nearest a point, or -1 when there is none within arm's reach.
+func _cell(grid: PackedByteArray, gw: int, gh: int, g0: Vector2, at: Vector2) -> int:
+	var cx := clampi(int(round((at.x - g0.x) / 0.1)), 0, gw - 1)
+	var cz := clampi(int(round((at.y - g0.y) / 0.1)), 0, gh - 1)
+	for ring in 6:
+		for dz in range(-ring, ring + 1):
+			for dx in range(-ring, ring + 1):
+				if maxi(absi(dx), absi(dz)) != ring: continue
+				var x := cx + dx
+				var z := cz + dz
+				if x >= 0 and z >= 0 and x < gw and z < gh and grid[z * gw + x] == 0: return z * gw + x
+	return -1
+
+
+## Which of the ways in and out can be walked to from the first one: one bit each.
+func _joined(grid: PackedByteArray, gw: int, gh: int, ways: PackedInt32Array) -> int:
+	var first := -1
+	for w in ways:
+		if w >= 0 and grid[w] == 0:
+			first = w
+			break
+	if first < 0: return 0
+	var seen := grid.duplicate()
+	var todo := PackedInt32Array([first])
+	seen[first] = 2
+	while not todo.is_empty():
+		var c := todo[todo.size() - 1]
+		todo.remove_at(todo.size() - 1)
+		var x := c % gw
+		if x > 0 and seen[c - 1] == 0:
+			seen[c - 1] = 2; todo.append(c - 1)
+		if x < gw - 1 and seen[c + 1] == 0:
+			seen[c + 1] = 2; todo.append(c + 1)
+		if c >= gw and seen[c - gw] == 0:
+			seen[c - gw] = 2; todo.append(c - gw)
+		if c + gw < seen.size() and seen[c + gw] == 0:
+			seen[c + gw] = 2; todo.append(c + gw)
+	var out := 0
+	for i in ways.size():
+		if ways[i] >= 0 and seen[ways[i]] == 2: out |= 1 << i
+	return out

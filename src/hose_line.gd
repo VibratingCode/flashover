@@ -3,7 +3,7 @@ extends MultiMeshInstance3D
 ## The charged line lies where the crew walked and shortens again when they back out.
 
 const SEG := 0.32
-const MAX_LEN := 42.0
+const MAX_LEN := 60.0     # a 200 ft preconnect: the top back room of a three-storey house and some to spare
 var trail: PackedVector3Array = []
 var start := Vector3.ZERO
 var length := 0.0

@@ -152,8 +152,12 @@ func _draw() -> void:
 	_bar(bx, 62, bw, "HEAT", heat, red if p.heat > 0.8 else (AMBER if p.heat > 0.45 else GREEN), "%d °C" % int(p.here.t))
 	var cap: float = float(g.tank_size) if "tank_size" in g else float(g.TANK)
 	var wv: float = 1.0 if g.hydrant_on else clampf(g.water_left / maxf(cap, 1.0), 0.0, 1.0)
-	_bar(bx, 110, bw, "WATER", wv, BLUE if (g.hydrant_on or wv > 0.25) else red,
-			"hydrant" if g.hydrant_on else "%d L" % int(g.water_left))
+	if g.foam_on:
+		# the line is carrying foam: what matters now is how much concentrate is left
+		_bar(bx, 110, bw, "FOAM", clampf(g.foam_left / maxf(g.foam_cap, 1.0), 0.0, 1.0), Color(0.92, 0.94, 0.9), "%d L" % int(g.foam_left))
+	else:
+		_bar(bx, 110, bw, "WATER", wv, BLUE if (g.hydrant_on or wv > 0.25) else red,
+				"hydrant" if g.hydrant_on else "%d L" % int(g.water_left))
 	_bar(bx, 158, bw, "BODY", p.hp, GREEN if p.hp > 0.5 else (AMBER if p.hp > 0.25 else red), "%d%%" % int(p.hp * 100))
 
 	# ---------------------------------------------------------------- the line

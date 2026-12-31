@@ -42,8 +42,8 @@ const SHOTS := [
 	"door_open", "door_close", "door_locked", "door_force", "garage",
 	"glass0", "glass1", "glass2", "wood_hit0", "wood_hit1", "wood_hit2", "wood_hit3",
 	"wood_break", "debris0", "debris1", "debris2", "debris3", "collapse", "boom",
-	"evac", "cough", "cough_child", "moan",
-	"radio", "radio_on", "radio_off", "click", "tick", "good", "bad", "valve", "whoosh",
+	"evac", "cough0", "cough1", "cough2", "cough3", "cough4", "cough_child0", "cough_child1", "cough_child2", "moan",
+	"radio", "radio_on", "radio_off", "click", "tick", "ack", "good", "bad", "valve", "whoosh",
 ]
 
 ## How a room sounds: [reverb seconds, damping, wet].

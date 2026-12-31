@@ -24,6 +24,7 @@ static func make(shader: String) -> ShaderMaterial:
 	m.set_shader_parameter("surf_tex", sim.surf_tex)
 	m.set_shader_parameter("light_tex", sim.light_tex)
 	m.set_shader_parameter("vol_tex", sim.vol_tex)
+	m.set_shader_parameter("flow_tex", sim.flow_tex)
 	m.set_shader_parameter("noise_tex", noise)
 	if shader in ["surface", "roof"]:
 		m.set_shader_parameter("surf_a", _a)

@@ -10,6 +10,11 @@ var hydrant_pos := Vector3(8.6, 0, 12.35)
 var triage_pos := Vector3(3.6, 0, 12.6)
 var figures: Array[Figure] = []
 var ground_mat: ShaderMaterial
+var _pit := Rect2()             # the footprint dug out for a cellar
+var home: House                 # the house this street is built round
+var _row := false               # it stands in a terrace: houses joined to it either side
+var _front := 0.0               # where its front wall and its front door are
+var _door_x := -0.5
 var truck_mat: ShaderMaterial
 var grass: MultiMeshInstance3D
 var _t := 0.0
@@ -31,6 +36,7 @@ func build(wet: float, sd: int, half: Vector2, pit := Rect2()) -> void:
 	rng.seed = sd
 	body = StaticBody3D.new()
 	add_child(body)
+	_pit = pit.grow(-0.2) if pit.size.x > 0.0 else Rect2()   # drawn right up under the walls
 	ground_mat = Looks.make("surface")
 	ground_mat.set_shader_parameter("ground_wet", wet)
 	truck_mat = Looks.body(0.0, 1.0)
@@ -45,7 +51,13 @@ func build(wet: float, sd: int, half: Vector2, pit := Rect2()) -> void:
 		_solid(Vector3(pit.end.x, -1, pit.position.y), Vector3(80, 0, pit.end.y))
 	else:
 		_solid(Vector3(-80, -1, -60), Vector3(80, 0, 60))
+	_front = half.y
+	if home:
+		_row = home.plan.get("attached", false)
+		_front = home.origin.z + home.size.y
+		_door_x = home.origin.x + float(home.plan.openings[0][4])
 	var drive_x := 4.25 if half.x > 6.9 and half.y > 4.9 else 9.6
+	if _row: drive_x = 19.4   # no drives in a terrace: a lane past the end of the row
 	# ground is laid as strips so nothing overlaps
 	g.use(Color(0.13, 0.19, 0.07), 12, 1.0)
 	_ground(g, -60, 60, -50, -10.2)
@@ -53,9 +65,10 @@ func build(wet: float, sd: int, half: Vector2, pit := Rect2()) -> void:
 		g.use(Color(0.13, 0.19, 0.07), 12, 1.0)
 		_ground(g, r[0], r[1], -10.2, 11.0)
 	g.use(Color(0.5, 0.49, 0.46), 10, 0.9)
-	_ground(g, drive_x - 1.9, drive_x + 1.9, half.y + 0.1, 12.9)
-	g.use(Color(0.13, 0.19, 0.07), 12, 1.0)
-	_ground(g, drive_x - 1.9, drive_x + 1.9, -10.2, half.y + 0.1)
+	_ground(g, drive_x - 1.9, drive_x + 1.9, (-10.2 if _row else half.y + 0.1), 12.9)
+	if not _row:
+		g.use(Color(0.13, 0.19, 0.07), 12, 1.0)
+		_ground(g, drive_x - 1.9, drive_x + 1.9, -10.2, half.y + 0.1)
 	g.use(Color(0.52, 0.51, 0.48), 10, 0.9)
 	_ground(g, -60, drive_x - 1.9, 11.0, 12.9)
 	_ground(g, drive_x + 1.9, 60, 11.0, 12.9)
@@ -72,8 +85,10 @@ func build(wet: float, sd: int, half: Vector2, pit := Rect2()) -> void:
 	add_child(g.instance(ground_mat))
 	# front walk
 	var w := MeshBatch.new()
-	var walk_x := -0.5 if half.y > 4.9 else -2.0
-	for i in 7: w.use(Color(0.5, 0.48, 0.44), 10, 0.9).box(Vector3(walk_x, 0.012, half.y + 2.4 + i * 0.68), Vector3(1.25, 0.05, 0.6), 0.015)
+	# the walk runs from the pavement to the front door, wherever this house has it
+	var walk_x := _door_x if home else (-0.5 if half.y > 4.9 else -2.0)
+	var steps := int(ceil((10.9 - (_front + 1.9)) / 0.68))
+	for i in steps: w.use(Color(0.5, 0.48, 0.44), 10, 0.9).box(Vector3(walk_x, 0.012, _front + 2.1 + i * 0.68), Vector3(1.25, 0.05, 0.6), 0.015)
 	_yard(w, rng, half, drive_x)
 	_neighbours(w, rng)
 	_hydrant(w)
@@ -84,8 +99,19 @@ func build(wet: float, sd: int, half: Vector2, pit := Rect2()) -> void:
 	_people()
 
 
+## A strip of ground, less whatever has been dug out of it. The earth under a
+## cellar was taken away for the body to fall through but was still being drawn,
+## so the head of the cellar stair looked down onto lawn.
 func _ground(g: MeshBatch, x0: float, x1: float, z0: float, z1: float, y := 0.0) -> void:
-	g.quad(Vector3(x0, y, z1), Vector3(x0, y, z0), Vector3(x1, y, z0), Vector3(x1, y, z1))
+	var p := _pit
+	if p.size.x <= 0.0 or x1 <= p.position.x or x0 >= p.end.x or z1 <= p.position.y or z0 >= p.end.y:
+		g.quad(Vector3(x0, y, z1), Vector3(x0, y, z0), Vector3(x1, y, z0), Vector3(x1, y, z1))
+		return
+	var za := clampf(p.position.y, z0, z1)
+	var zb := clampf(p.end.y, z0, z1)
+	for r in [[x0, x1, z0, za], [x0, x1, zb, z1], [x0, clampf(p.position.x, x0, x1), za, zb], [clampf(p.end.x, x0, x1), x1, za, zb]]:
+		if r[1] - r[0] > 0.001 and r[3] - r[2] > 0.001:
+			g.quad(Vector3(r[0], y, r[3]), Vector3(r[0], y, r[2]), Vector3(r[1], y, r[2]), Vector3(r[1], y, r[3]))
 
 
 func _tree(b: MeshBatch, p: Vector3, h: float, rng: RandomNumberGenerator, solid := true) -> void:
@@ -106,36 +132,49 @@ func _tree(b: MeshBatch, p: Vector3, h: float, rng: RandomNumberGenerator, solid
 
 func _yard(b: MeshBatch, rng: RandomNumberGenerator, half: Vector2, drive_x: float) -> void:
 	_tree(b, Vector3(-9.4, 0, 8.6), 6.8, rng)
-	_tree(b, Vector3(-13.5, 0, -6.5), 8.2, rng)
-	_tree(b, Vector3(12.8, 0, -8.4), 7.4, rng)
+	_tree(b, Vector3(-13.5, 0, -6.5 if not _row else -10.5), 8.2, rng)
+	_tree(b, Vector3(12.8, 0, -8.4 if not _row else -11.0), 7.4, rng)
 	_tree(b, Vector3(1.5, 0, -14.0), 8.5, rng)
 	# foundation shrubs
 	for i in 9:
 		var x := -half.x + 0.5 + i * 0.62
-		if absf(x - (-0.5)) < 1.6 or x > drive_x - 2.2: continue
+		if absf(x - _door_x) < 1.6 or x > drive_x - 2.2 or x > half.x - 0.4: continue
 		var s := rng.randf_range(0.28, 0.42)
-		b.use(Color(0.1, 0.2, 0.07), 17, 1.0).ball(Vector3(x, s * 0.8, half.y + 0.75), Vector3(s, s, s), 12, 8)
+		b.use(Color(0.1, 0.2, 0.07), 17, 1.0).ball(Vector3(x, s * 0.8, _front + 0.75), Vector3(s, s, s), 12, 8)
 	# side and back fence
-	for side in [-15.6, 15.6]:
+	# In a terrace the fences divide the back gardens, one on every party line.
+	var lines: Array = [-15.6, 15.6]
+	var back := -1e9
+	if _row:
+		lines = []
+		for k in range(-2, 4): lines.append(home.origin.x + k * home.size.x + (0.14 if k > 0 else -0.14))
+		back = home.origin.z - 0.2
+	for side in lines:
 		for i in 13:
 			var z := -14.0 + i * 1.8
-			if z > 7.5: continue
+			if z > 7.5 or (_row and z + 1.8 > back): continue
 			b.use(Color(0.4, 0.31, 0.21), 7, 0.9).box(Vector3(side, 0.85, z), Vector3(0.1, 1.7, 0.1), 0.006)
 			for k in 11: b.use(Color(0.44, 0.34, 0.23).darkened(rng.randf() * 0.15), 7, 0.9).box(Vector3(side, 0.82, z + 0.09 + k * 0.163), Vector3(0.022, 1.56, 0.15), 0.0)
-		_solid(Vector3(side - 0.08, 0, -14), Vector3(side + 0.08, 1.8, 7.7))
-	for i in 17:
-		for k in 11: b.use(Color(0.44, 0.34, 0.23).darkened(rng.randf() * 0.15), 7, 0.9).box(Vector3(-15.5 + i * 1.83 + k * 0.166, 0.82, -14.6), Vector3(0.155, 1.56, 0.022), 0.0)
-	_solid(Vector3(-15.6, 0, -14.7), Vector3(15.6, 1.8, -14.5))
+		_solid(Vector3(side - 0.08, 0, -14), Vector3(side + 0.08, 1.8, (back - 0.9) if _row else 7.7))
+	var bx0: float = lines.min()
+	var bx1: float = lines.max()
+	for i in int(ceil((bx1 - bx0) / 1.83)):
+		for k in 11:
+			var fx := bx0 + 0.1 + i * 1.83 + k * 0.166
+			if fx < bx1: b.use(Color(0.44, 0.34, 0.23).darkened(rng.randf() * 0.15), 7, 0.9).box(Vector3(fx, 0.82, -14.6), Vector3(0.155, 1.56, 0.022), 0.0)
+	_solid(Vector3(bx0, 0, -14.7), Vector3(bx1, 1.8, -14.5))
 	# mailbox and bins
 	var mx := drive_x - 2.5
 	b.use(Color(0.4, 0.31, 0.21), 7, 0.9).box(Vector3(mx, 0.5, 10.7), Vector3(0.09, 1.0, 0.09), 0.006)
 	b.use(Color(0.08, 0.1, 0.13), 0, 0.35, 0.5).box(Vector3(mx, 1.1, 10.7), Vector3(0.2, 0.22, 0.46), 0.05)
 	b.use(Color(0.5, 0.05, 0.03), 0, 0.4).box(Vector3(mx + 0.12, 1.2, 10.75), Vector3(0.012, 0.18, 0.06), 0.002)
 	for i in 2:
-		var bx := half.x + 0.8
-		b.use([Color(0.05, 0.16, 0.08), Color(0.05, 0.1, 0.22)][i], 0, 0.5).box(Vector3(bx, 0.5, 2.6 + i * 0.8), Vector3(0.6, 0.95, 0.62), 0.04)
-		b.box(Vector3(bx, 1.0, 2.6 + i * 0.8), Vector3(0.66, 0.07, 0.7), 0.025)
-		_solid(Vector3(bx - 0.3, 0, 2.3 + i * 0.8), Vector3(bx + 0.3, 1.0, 2.9 + i * 0.8))
+		# beside the house; in a terrace there is no beside, so out the back by the fence
+		var at := Vector3(half.x + 0.8, 0, 2.6 + i * 0.8)
+		if _row: at = Vector3(-half.x + 0.6, 0, home.origin.z - 3.2 - i * 0.8)
+		b.use([Color(0.05, 0.16, 0.08), Color(0.05, 0.1, 0.22)][i], 0, 0.5).box(at + Vector3(0, 0.5, 0), Vector3(0.6, 0.95, 0.62), 0.04)
+		b.box(at + Vector3(0, 1.0, 0), Vector3(0.66, 0.07, 0.7), 0.025)
+		_solid(at + Vector3(-0.3, 0, -0.3), at + Vector3(0.3, 1.0, 0.3))
 	# street lamps and poles
 	for x in [-16.0, 14.0]:
 		b.use(Color(0.12, 0.13, 0.13), 0, 0.5, 0.7).cyl(Vector3(x, 2.9, 22.3), 0.08, 5.8, 12, 0.05)
@@ -156,10 +195,120 @@ func _yard(b: MeshBatch, rng: RandomNumberGenerator, half: Vector2, drive_x: flo
 				last = p
 
 
+## The rest of the terrace: two houses joined on either side, the same height
+## and depth under one roof, brick party walls standing up through it with the
+## chimney stacks on them. Their fronts are drawn; you cannot go in.
+func _terrace(b: MeshBatch, rng: RandomNumberGenerator) -> void:
+	var h: House = home
+	var top: float = h.fh * h.floors
+	var z0: float = h.origin.z
+	var z1: float = h.origin.z + h.size.y
+	var zc := (z0 + z1) * 0.5
+	var rh: float = h.size.y * 0.5 * 0.52
+	var ov := 0.6
+	var drop := ov * 0.52
+	var yr := top - 0.02
+	var wd: float = h.size.x
+	var trim: Color = h.plan.trim
+	var bricks := [Color(0.4, 0.27, 0.22), Color(0.47, 0.33, 0.27), Color(0.38, 0.29, 0.26), Color(0.45, 0.29, 0.22)]
+	var doors := [Color(0.3, 0.07, 0.06), Color(0.07, 0.2, 0.12), Color(0.1, 0.1, 0.12), Color(0.36, 0.26, 0.08)]
+	var n := 0
+	for k in [-2, -1, 1, 2]:
+		var x0: float = h.origin.x + k * wd + (0.13 if k > 0 else -0.13)
+		var x1: float = x0 + wd
+		if k < 0:
+			x1 = h.origin.x + (k + 1) * wd - 0.13
+			x0 = x1 - wd
+		var xc := (x0 + x1) * 0.5
+		b.use(bricks[n], 3, 0.75).slab(Vector3(x0, 0, z0 - 0.12), Vector3(x1, top, z1 + 0.12), 0.0)
+		b.use(Color(0.4, 0.39, 0.37), 10, 0.95).slab(Vector3(x0, 0, z0 - 0.15), Vector3(x1, 0.22, z1 + 0.15), 0.0)
+		_solid(Vector3(x0, 0, z0 - 0.12), Vector3(x1, top + rh, z1 + 0.12))
+		# roof, in the same plane as ours so the row reads as one
+		var e0 := x0 - (0.22 if k == -2 else 0.0)
+		var e1 := x1 + (0.22 if k == 2 else 0.0)
+		b.use(Color(0.2, 0.19, 0.19).lightened(0.03 * (n % 2)), 4, 0.95)
+		b.quad(Vector3(e0, yr - drop, z1 + ov), Vector3(e0, yr + rh, zc), Vector3(e1, yr + rh, zc), Vector3(e1, yr - drop, z1 + ov))
+		b.quad(Vector3(e1, yr - drop, z0 - ov), Vector3(e1, yr + rh, zc), Vector3(e0, yr + rh, zc), Vector3(e0, yr - drop, z0 - ov))
+		b.tube(Vector3(e0, yr + rh, zc), Vector3(e1, yr + rh, zc), 0.07, 0.07, 8)
+		b.use(trim, 0, 0.5)
+		for s in [-1.0, 1.0]:
+			b.box(Vector3(xc, yr - drop * 0.6, zc + s * (h.size.y * 0.5 + 0.3)), Vector3(x1 - x0, 0.02, 0.7), 0.0)   # soffit
+			b.box(Vector3(xc, h.fh, zc + s * (h.size.y * 0.5 + 0.135)), Vector3(x1 - x0, 0.2, 0.04), 0.006)          # band course
+		# front and back: a door and a window below, two windows to each floor above
+		for face in [1.0, -1.0]:
+			var zf: float = (z1 + 0.12) if face > 0.0 else (z0 - 0.12)
+			var flip := 1.0 if n % 2 == 0 else -1.0
+			for fl in h.floors:
+				for side in [-1.0, 1.0]:
+					var wx: float = xc + side * flip * wd * 0.22
+					var y0: float = fl * h.fh
+					if fl == 0 and side > 0.0:
+						b.use(trim, 0, 0.5).box(Vector3(wx, 1.06, zf + face * 0.02), Vector3(1.16, 2.16, 0.06), 0.006)
+						b.use(doors[n] if face > 0.0 else Color(0.8, 0.79, 0.75), 7, 0.5).box(Vector3(wx, 1.02, zf + face * 0.05), Vector3(0.96, 2.0, 0.05), 0.01)
+						b.use(Color(0.7, 0.6, 0.3), 0, 0.3, 0.9).ball(Vector3(wx + 0.36, 1.0, zf + face * 0.09), Vector3(0.035, 0.035, 0.035), 8, 6)
+						b.use(Color(0.5, 0.49, 0.46), 10, 0.9).slab(Vector3(wx - 0.8, 0, minf(zf, zf + face * 1.0)), Vector3(wx + 0.8, 0.06, maxf(zf, zf + face * 1.0)), 0.01)
+						if face > 0.0: # a hood over the front door, and the path to it
+							b.use(trim, 0, 0.5).box(Vector3(wx, 2.32, zf + 0.4), Vector3(1.6, 0.08, 0.8), 0.01)
+							for q in [-1.0, 1.0]: b.tube(Vector3(wx + q * 0.7, 1.9, zf + 0.03), Vector3(wx + q * 0.7, 2.28, zf + 0.7), 0.025, 0.025, 6)
+							var st2 := int(ceil((10.9 - (zf + 1.2)) / 0.68))
+							for i in st2: b.use(Color(0.5, 0.48, 0.44), 10, 0.9).box(Vector3(wx, 0.012, zf + 1.4 + i * 0.68), Vector3(1.1, 0.05, 0.6), 0.015)
+						continue
+					var ww := 1.5 if fl == 0 else 1.15
+					var wh := 1.2 if fl == 0 else 1.05
+					var wy := y0 + 0.8 + wh * 0.5
+					var lit := rng.randf() < (0.5 if face > 0.0 else 0.3)
+					b.use(trim, 0, 0.5).box(Vector3(wx, wy, zf + face * 0.02), Vector3(ww + 0.2, wh + 0.2, 0.06), 0.006)
+					b.use(Color(1.0, 0.74, 0.44) if lit else Color(0.02, 0.025, 0.03), 0, 0.08, 0.0, rng.randf_range(0.5, 1.3) if lit else 0.0).box(Vector3(wx, wy, zf + face * 0.045), Vector3(ww, wh, 0.03), 0.0)
+					b.use(trim, 0, 0.5).box(Vector3(wx, wy, zf + face * 0.062), Vector3(0.04, wh, 0.02), 0.0)
+					b.box(Vector3(wx, wy, zf + face * 0.062), Vector3(ww, 0.04, 0.02), 0.0)
+					b.box(Vector3(wx, wy - wh * 0.5 - 0.1, zf + face * 0.07), Vector3(ww + 0.3, 0.05, 0.12), 0.006)   # sill
+		n += 1
+	# Party walls, up through the roof, with the stacks on them. The end of the
+	# row is a whole gable of brick.
+	for k in range(-2, 4):
+		var x: float = h.origin.x + k * wd
+		var end: bool = k == -2 or k == 3
+		var th := 0.3
+		var lift := 0.24
+		b.use(Color(0.36, 0.25, 0.21), 3, 0.8)
+		var lo := Vector3(x - th * 0.5, 0, 0)
+		for s in [-1.0, 1.0]: # each slope's fin: a thin sloping box made of two quads and a cap
+			var za: float = zc + s * (h.size.y * 0.5 + 0.2)
+			var a0 := Vector3(lo.x, yr - drop * 0.3 + lift, za)
+			var a1 := Vector3(lo.x, yr + rh + lift, zc)
+			var c0 := a0 + Vector3(th, 0, 0)
+			var c1 := a1 + Vector3(th, 0, 0)
+			var base0 := Vector3(lo.x, yr - 0.4, za)
+			var base1 := Vector3(lo.x, yr - 0.4, zc)
+			if s > 0.0:
+				b.quad(base0, a0, a1, base1)                                                    # west face
+				b.quad(base1 + Vector3(th, 0, 0), c1, c0, base0 + Vector3(th, 0, 0))            # east face
+				b.quad(a0, c0, c1, a1)                                                          # the coping
+				b.quad(base0 + Vector3(th, 0, 0), c0, a0, base0)                                # the end, over the eaves
+			else:
+				b.quad(base1, a1, a0, base0)
+				b.quad(base0 + Vector3(th, 0, 0), c0, c1, base1 + Vector3(th, 0, 0))
+				b.quad(a1, c1, c0, a0)
+				b.quad(base0, a0, c0, base0 + Vector3(th, 0, 0))
+		if end: # close the row: a brick gable, and wall below it is the house itself
+			var gx := x + (0.13 if k == 3 else -0.13)
+			var ga := Vector3(gx, yr - 0.4, z0 - 0.12)
+			var gb := Vector3(gx, yr - 0.4, z1 + 0.12)
+			var gt := Vector3(gx, yr + rh, zc)
+			if k == 3: b.tri(gb, gt, ga)
+			else: b.tri(ga, gt, gb)
+		# the stack, a little off the ridge, with two pots
+		b.use(Color(0.4, 0.22, 0.17), 3, 0.9).slab(Vector3(x - 0.34, yr + rh * 0.55, zc - 1.5), Vector3(x + 0.34, yr + rh + 0.95, zc - 0.7), 0.01)
+		b.use(Color(0.4, 0.39, 0.37), 10, 0.9).slab(Vector3(x - 0.4, yr + rh + 0.95, zc - 1.56), Vector3(x + 0.4, yr + rh + 1.03, zc - 0.64), 0.01)
+		b.use(Color(0.5, 0.26, 0.18), 0, 0.9)
+		for q in [-0.2, 0.2]: b.cyl(Vector3(x, yr + rh + 1.18, zc - 1.1 + q), 0.09, 0.3, 10, 0.07)
+
+
 func _neighbours(b: MeshBatch, rng: RandomNumberGenerator) -> void:
+	if _row: _terrace(b, rng)
 	var cols := [Color(0.5, 0.46, 0.38), Color(0.34, 0.4, 0.44), Color(0.52, 0.5, 0.48), Color(0.4, 0.26, 0.2), Color(0.42, 0.46, 0.38)]
 	var i := 0
-	for d in [[-27.0, -1.0, 0], [27.5, -1.0, 0], [-24.0, 32.5, 1], [-4.0, 32.5, 1], [16.0, 32.5, 1], [37.0, 32.5, 1], [-46.0, -1.0, 0], [47.0, -1.0, 0], [-10.0, -30.0, 0], [14.0, -31.0, 0]]:
+	for d in [[-27.0 - (5.0 if _row else 0.0), -1.0, 0], [27.5 + (2.5 if _row else 0.0), -1.0, 0], [-24.0, 32.5, 1], [-4.0, 32.5, 1], [16.0, 32.5, 1], [37.0, 32.5, 1], [-46.0, -1.0, 0], [47.0, -1.0, 0], [-10.0, -30.0, 0], [14.0, -31.0, 0]]:
 		var c: Color = cols[i % 5]
 		var two := i % 3 != 1
 		var h := 5.6 if two else 2.9

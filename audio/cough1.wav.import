@@ -2,13 +2,13 @@
 
 importer="wav"
 type="AudioStreamWAV"
-uid="uid://cvfnses2xbpct"
-path="res://.godot/imported/cough_child.wav-080a66bc0d767d10317d00d8c73499b4.sample"
+uid="uid://wvpe1hd5jmjt"
+path="res://.godot/imported/cough1.wav-ed359b46950fc71d6ae74cff869cf37d.sample"
 
 [deps]
 
-source_file="res://audio/cough_child.wav"
-dest_files=["res://.godot/imported/cough_child.wav-080a66bc0d767d10317d00d8c73499b4.sample"]
+source_file="res://audio/cough1.wav"
+dest_files=["res://.godot/imported/cough1.wav-ed359b46950fc71d6ae74cff869cf37d.sample"]
 
 [params]
 

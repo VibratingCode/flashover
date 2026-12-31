@@ -17,7 +17,9 @@ var cohb := 0.0                 # share of blood taken up by carbon monoxide
 var burns := 0.0
 var hypoxia := 0.0
 var _t := 0.0
-var _cough := randf_range(1.0, 4.0)
+var _cough := randf_range(3.0, 9.0)
+var _smoke := 0.0                     # how thick the air they are lying in is
+static var _hush := 0.0               # nobody starts coughing before this, anywhere
 
 
 func setup(s: FireSim, sound: Sfx, p: Vector3, yaw: float, kid: bool, sd: int) -> void:
@@ -65,12 +67,22 @@ func _process(dt: float) -> void:
 	if state in ["safe", "dead_safe"]: return
 	_t += dt
 	if hp > 0.0:
+		# People cough because of what they are breathing, so in clean air they
+		# do not; and somebody far gone has stopped. One person coughs at a time
+		# in the whole building: two at once from two rooms is not a clue to
+		# where anybody is, it is a noise.
 		_cough -= dt
 		if _cough < 0.0:
-			_cough = randf_range(3.5, 8.0) + (1.0 - hp) * 5.0
-			sfx.play_at("cough_child" if child else "cough", global_position + Vector3(0, 0.3, 0), 3.0)
+			var now := Time.get_ticks_msec() * 0.001
+			if _smoke < 0.03 or hp < 0.22: _cough = randf_range(2.0, 4.0)
+			elif now < _hush: _cough = _hush - now + randf_range(0.5, 2.5)
+			else:
+				_cough = randf_range(7.0, 15.0) / clampf(0.6 + _smoke * 3.0, 0.6, 1.6)
+				_hush = now + 3.2
+				sfx.play_at("cough_child" if child else "cough", global_position + Vector3(0, 0.3, 0), -7.0 + 5.0 * clampf(hp, 0.0, 1.0), 0.04)
 	if _t < 0.5: return
 	var s := sim.sample(global_position + Vector3(0, 0.2 if state == "down" else 0.1, 0))
+	_smoke = s.s
 	if state == "carried": fig.mat.set_shader_parameter("ext_k", 0.0 if absf(global_position.x) < 7.1 and absf(global_position.z) < 5.1 else 1.0)
 	if hp > 0.0 and sim.running:
 		var m := _t / 60.0

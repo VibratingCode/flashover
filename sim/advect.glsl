@@ -11,6 +11,12 @@ layout(set = 0, binding = 5, rgba8) uniform readonly image3D FACE;
 layout(set = 0, binding = 6, rgba32f) uniform readonly image3D B1;
 layout(set = 0, binding = 7, rgba32f) uniform writeonly image3D B0;
 const vec4 AMBA = vec4(AMB, 0.0, 1.0, 0.0);
+// Hot gas lying over cooler gas is stable: turbulence does not carry across
+// that boundary. This is why smoke hangs under a ceiling as a layer with clear
+// air beneath it, fills a room from the top down, and only leaves when the
+// layer has dropped to the head of a door or a window. `up` and `dn` are the
+// temperatures above and below a horizontal face.
+float calm(float up, float dn) { return 1.0 - 0.96 * smoothstep(0.4, 4.0, up - dn); }
 void main() {
 	ivec3 c = ivec3(gl_GlobalInvocationID);
 	vec4 a = imageLoad(A1, c), w = imageLoad(W1, c);
@@ -26,19 +32,34 @@ void main() {
 		if (inside(m)) {
 			float o = pick(imageLoad(FACE, c).xyz, ax);
 			mix0 = o > 0.5 ? dm + 0.04 * abs(pick(vm, ax)) * k : 0.0;
+			if (ax == 1) mix0 *= calm(a.x, imageLoad(A1, m).x);
 			float t = min(inflow + mix0, 0.55);
 			da += (imageLoad(A1, m) - a) * t; dw += (imageLoad(W1, m) - w) * t; sum += t;
 		} else if (ax != 1) { float t = min(inflow, 0.3); da += (AMBA - a) * t; dw -= w * t; }
 		if (inside(p)) {
 			float o = pick(imageLoad(FACE, p).xyz, ax);
 			float vp = pick(imageLoad(V, p).xyz, ax) * o;
-			float t = min(max(-vp, 0.0) * k + (o > 0.5 ? dm + 0.04 * abs(vp) * k : 0.0), 0.55);
+			float mixp = o > 0.5 ? dm + 0.04 * abs(vp) * k : 0.0;
+			if (ax == 1) mixp *= calm(imageLoad(A1, p).x, a.x);
+			float t = min(max(-vp, 0.0) * k + mixp, 0.55);
 			da += (imageLoad(A1, p) - a) * t; dw += (imageLoad(W1, p) - w) * t; sum += t;
 		} else { da += (AMBA - a) * 0.1; dw -= w * 0.1; }
 	}
 	float lim = sum > 0.95 ? 0.95 / sum : 1.0;
 	float mark = w.z;                    // spray marks a place, it does not drift with the air
+	vec4 was = a;
 	a += da * lim; w += dw * lim;
+	// Carrying gas up or down one cell at a time smears a boundary a little on
+	// every step. Where the air is layered, put back what that smearing took,
+	// never past what the cells above and below held: the underside of a smoke
+	// layer stays an edge you can see and crawl under.
+	ivec3 up = c + ivec3(0, 1, 0), dn = c - ivec3(0, 1, 0);
+	if (inside(up) && inside(dn) && imageLoad(FACE, c).y > 0.5 && imageLoad(FACE, up).y > 0.5) {
+		vec4 hi = imageLoad(A1, up), lo = imageLoad(A1, dn);
+		float t = min(0.5 * (abs(vm.y) + abs(imageLoad(V, up).y)) * pc.dt / HS.y, 0.5);
+		float d = 0.5 * t * (1.0 - t) * 0.9 * smoothstep(0.4, 4.0, hi.x - lo.x);
+		a = clamp(a - d * (hi - 2.0 * was + lo), min(min(min(hi, lo), was), a), max(max(max(hi, lo), was), a));
+	}
 	if (any(lessThan(c.xz, ivec2(2))) || any(greaterThanEqual(c.xz, N.xz - 2)) || c.y >= N.y - 2) { a = mix(a, AMBA, 0.2); w *= 0.8; }
 	imageStore(A0, c, a);
 	w.z = mark;

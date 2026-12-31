@@ -82,6 +82,8 @@ void fragment() {
 		em *= (1.0 - ch) * (1.0 - soot * 0.8);
 		wet = smoothstep(0.02, 0.35, s.b);
 		col *= 1.0 - 0.35 * wet; rough = mix(rough, 0.10 + 0.25 * nz.b, wet * 0.85); N = normalize(mix(N, n0, wet * 0.6));
+		float blanket = smoothstep(1.62, 2.3, s.b) * smoothstep(0.30, 0.62, nz.r + nz.g * 0.5 + (s.b - 1.6) * 0.45);
+		col = mix(col, vec3(0.86, 0.88, 0.86), blanket * 0.92); rough = mix(rough, 0.85, blanket);
 		float k = clamp((s.g - 400.0) / 480.0, 0.0, 1.0);
 		float pulse = 0.55 + 0.45 * texture(noise_tex, q * 0.2 + vec2(TIME * 0.03, TIME * 0.05)).a * 1.6;
 		// a bed of embers: a broad glow that breathes, with brighter cracks in the char
@@ -131,7 +133,7 @@ void fragment() {
 		}
 		vec3 c = col * (1.0 - metal) * dif + spc * (F0 + (1.0 - F0) * fres * (1.0 - rough)) + em;
 		if (metal > 0.5) c += col * dif * 0.25;
-		vec4 sm = smoke(CAMERA_POSITION_WORLD, wp, mix(ign(FRAGCOORD.xy), 0.5, fx_level > 0.5 ? 0.55 : 0.0), smoke_steps);
+		vec4 sm = smoke(CAMERA_POSITION_WORLD, wp, mix(ign(FRAGCOORD.xy), 0.5, fx_level > 1.5 ? 0.78 : (fx_level > 0.5 ? 0.55 : 0.0)), smoke_steps);
 		ALBEDO = tonemap(c * sm.a + sm.rgb);
 	}
 }

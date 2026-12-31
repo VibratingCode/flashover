@@ -35,6 +35,8 @@ const BOTTLE := 1800.0          # litres of free air in a 6.8 litre, 300 bar cyl
 var bottle := BOTTLE            # what the station actually issues
 var kit_heat := 1.0             # how fast heat gets through the coat
 var kit_work := 1.0             # how hard the set is to carry
+var has_tic := true             # a volunteer company starts without a thermal camera
+var kick := 1.0                 # how hard the line pushes back; a line of foam and air is half water
 var air_l := BOTTLE
 var carrying: Victim = null
 var here := {t = 20.0, s = 0.0, burn = 0.0, ts = 20.0, l = 0.0, o = 1.0, g = 0.0, w = 0.0}
@@ -100,11 +102,42 @@ var shape: CollisionShape3D
 var cap: CapsuleShape3D
 var rim: MeshInstance3D
 var rim_mat: ShaderMaterial
+var edge: MeshInstance3D
+var edge_mat: ShaderMaterial
 var fade := 0.0
 var _shake := 0.0
 var prompt := ""
 var _bob := 0.0
 var _arc_t := 0.0
+## A body that slides can walk a slope but not climb a kerb, and a house is
+## full of kerbs: a threshold, a hearth, the edge of a landing, a board that
+## has come down. So when a move on the ground gets nowhere, see whether the
+## thing in the way is low enough to step onto, and if it is, step onto it.
+const STEP := 0.32
+
+func _step_up(want: Vector3, from: Vector3, dt: float) -> void:
+	var sp := want.length()
+	if sp < 0.15: return
+	var went := Vector3(global_position.x - from.x, 0.0, global_position.z - from.z).dot(want / sp)
+	if went > sp * dt * 0.35: return                               # getting there: leave it alone
+	var probe := want / sp * maxf(sp * dt, 0.03) * 2.5
+	var xf := global_transform
+	# Only when something is in the way at foot level. Setting off from a
+	# standstill is slow too, and without this the first paces of every walk
+	# were taken as "stuck" and thrown forward: a tap on a key was a lurch.
+	if not test_move(xf, probe): return
+	if test_move(xf, Vector3(0.0, STEP, 0.0)): return              # no room overhead
+	xf.origin.y += STEP
+	if test_move(xf, probe): return                                # shut up there too: a wall
+	xf.origin += probe
+	var land := KinematicCollision3D.new()
+	if not test_move(xf, Vector3(0.0, -STEP - 0.05, 0.0), land): return   # nothing to stand on
+	if land.get_normal().angle_to(Vector3.UP) > floor_max_angle: return
+	var to: Vector3 = xf.origin + land.get_travel()
+	if to.y - global_position.y < 0.02: return                     # level or a drop: not a step
+	global_position = to + Vector3(0.0, 0.003, 0.0)
+
+
 var _prev_btn := {}
 var auto_fire := false # set by the scripted test run
 
@@ -242,6 +275,18 @@ func _make_rim() -> void:
 	rim.layers = 2
 	rim.custom_aabb = AABB(Vector3(-50, -50, -50), Vector3(100, 100, 100))
 	head.add_child(rim)
+	if vr: return
+	# drawn edges on everything solid; first of the see-through things, so glass, flame and steam go over it
+	edge = MeshInstance3D.new()
+	edge.mesh = q
+	edge_mat = Looks.make("edges")
+	edge_mat.render_priority = -100
+	edge.material_override = edge_mat
+	edge.custom_aabb = rim.custom_aabb
+	edge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	head.add_child(edge)
+	edge.visible = g.edges > 0
+	edge_mat.set_shader_parameter("strength", [0.0, 0.5, 1.0][g.edges])
 
 
 # ------------------------------------------------------------------ level start
@@ -376,7 +421,10 @@ func _physics_process(dt: float) -> void:
 	velocity.x = lerpf(velocity.x, v.x, minf(1.0, dt * 11.0))
 	velocity.z = lerpf(velocity.z, v.z, minf(1.0, dt * 11.0))
 	velocity.y = velocity.y - 9.8 * dt if not is_on_floor() else -0.2
+	var grounded := is_on_floor()
+	var before := global_position
 	move_and_slide()
+	if grounded: _step_up(v, before, dt)
 	if global_position.y < -5.0: global_position = Vector3(0, 0.2, 9)
 	var hs := Vector2(velocity.x, velocity.z).length()
 	if is_on_floor() and hs > 0.4:
@@ -464,6 +512,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_3: _desk_tool("tic")
 			KEY_F: lamp = not lamp
 			KEY_E: _desk_use()
+			KEY_G: _desk_drop()
 			KEY_R: if tool == "nozzle": turn_nozzle(1)
 			KEY_Q: if tool == "nozzle": turn_nozzle(-1)
 
@@ -474,6 +523,7 @@ func _pad_button(b: int) -> void:
 		JOY_BUTTON_B: pad_crouch = not pad_crouch
 		JOY_BUTTON_X: if tool == "nozzle": _snap_pattern()
 		JOY_BUTTON_Y: lamp = not lamp
+		JOY_BUTTON_BACK: _desk_drop()
 		JOY_BUTTON_LEFT_STICK: pad_run = true
 		JOY_BUTTON_RIGHT_SHOULDER: _cycle(1)
 		JOY_BUTTON_LEFT_SHOULDER: _cycle(-1)
@@ -487,9 +537,9 @@ func _pad_button(b: int) -> void:
 
 func _cycle(d: int) -> void:
 	if carrying: return
-	var all := ["nozzle", "axe", "tic"]
-	var i := posmod(all.find(tool) + d, 3)
-	if all[i] == "nozzle" and not _line_near(): i = posmod(i + d, 3)
+	var all := ["nozzle", "axe", "tic"] if has_tic else ["nozzle", "axe"]
+	var i := posmod(maxi(all.find(tool), 0) + d, all.size())
+	if all[i] == "nozzle" and not _line_near(): i = posmod(i + d, all.size())
 	_desk_tool(all[i])
 
 
@@ -508,6 +558,9 @@ func _fire() -> float:
 
 
 func _desk_tool(t: String) -> void:
+	if t == "tic" and not has_tic:
+		message.emit("The company has no thermal camera. The station can buy one; until then, listen for coughing.", 3.5)
+		return
 	if carrying and t != "tic":
 		message.emit("Both hands are on the casualty. Press %s to set them down." % g.key("E", "A"), 2.5)
 		return
@@ -619,6 +672,23 @@ func _desk_use() -> void:
 			tool = "nozzle"
 
 
+## Put the line down, on purpose. With the nozzle in your hand or on your belt
+## the hose comes with you and stops you at its full length; on the floor it
+## stays where it is, shut, and you are free to search past the end of it or
+## to carry somebody. It is still there when you come back for it.
+func _desk_drop() -> void:
+	if not active or vr: return
+	if carrying: return
+	if nozzle_owner < 0 and not slung:
+		message.emit("The line is already down." if nozzle.global_position.distance_to(global_position) < 6.0 else "Your hose is %d metres away, where you left it." % int(nozzle.global_position.distance_to(global_position)), 2.0)
+		return
+	_drop_nozzle()
+	_base = -1.0
+	g.sfx.play_at("wood_hit", nozzle.global_position, -17.0, 0.1)
+	g.sfx.play_at("gear", global_position + Vector3.UP * 0.9, -15.0, 0.1)
+	message.emit("Line down. %s picks it up again." % g.key("E or 1", "A or D-pad up"), 2.6)
+
+
 # ------------------------------------------------------------------ hands and tools
 
 func _take_nozzle(i: int) -> void:
@@ -633,7 +703,12 @@ func _drop_nozzle() -> void:
 	nozzle_owner = -1
 	flow = 0.0
 	var f := Basis(Vector3.UP, _head_yaw())
-	nozzle.global_transform = Transform3D(f * Basis(Vector3.BACK, 1.45), global_position + f * Vector3(0.15, 0.06, -0.35))
+	var at := global_position + f * Vector3(0.15, 0.06, -0.35)
+	# not through the wall you happen to be facing: if anything is in the way, at your feet
+	var q := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, 0.3, 0), at + Vector3(0, 0.24, 0) + f * Vector3(0, 0, -0.15), 1)
+	q.exclude = [get_rid()]
+	if not get_world_3d().direct_space_state.intersect_ray(q).is_empty(): at = global_position + f * Vector3(0.12, 0.06, 0.05)
+	nozzle.global_transform = Transform3D(f * Basis(Vector3.BACK, 1.45), at)
 
 
 func _lift(v: Victim) -> void:
@@ -682,7 +757,7 @@ func _tools(dt: float) -> void:
 	var hyd := Stream.solve(g.pump_bar if g.water_left > 0.0 else 0.0, nozzle.global_position.y - 0.6, hose.bends if hose else 0, maxf(flow, 0.02))
 	bar = hyd.x
 	lpm = hyd.y if flow > 0.04 else 0.0
-	push = Stream.reaction(lpm, bar, pattern)
+	push = Stream.reaction(lpm, bar, pattern) * kick
 	# nozzle in hand
 	if nozzle_owner >= 0:
 		var i := nozzle_owner
@@ -740,7 +815,7 @@ func _tools(dt: float) -> void:
 	var it := held.find("tic")
 	if it >= 0: tic.global_transform = hand[it].global_transform
 	else: tic.global_transform = Transform3D(yb * Basis(Vector3.RIGHT, 0.5), belt + yb * Vector3(-0.22, 0.12, -0.05))
-	tic.visible = vr or it >= 0
+	tic.visible = (vr or it >= 0) and has_tic
 	tic_mat.set_shader_parameter("on", 1.0 if it >= 0 else 0.0)
 	if it >= 0:
 		tic_cam.global_transform = tic.global_transform * Transform3D(Basis.IDENTITY, Vector3(0, 0.125, -0.07))
@@ -792,7 +867,7 @@ func _vr_hands(dt: float) -> void:
 			_axe_prev = p
 			_buzz(i, 0.5, 0.08)
 			continue
-		if held.find("tic") < 0 and p.distance_to(tic.global_position + Vector3(0, 0.08, 0)) < 0.26:
+		if has_tic and held.find("tic") < 0 and p.distance_to(tic.global_position + Vector3(0, 0.08, 0)) < 0.26:
 			held[i] = "tic"
 			_buzz(i, 0.5, 0.08)
 			continue
@@ -900,6 +975,7 @@ func quick_step(dir: int) -> void:
 	for k in 4:
 		i = posmod(i + dir, 4)
 		if carrying and QUICK[i] in ["nozzle", "axe"]: continue
+		if QUICK[i] == "tic" and not has_tic: continue
 		if QUICK[i] == "nozzle" and not _line_near():
 			far = true
 			continue
@@ -1040,50 +1116,10 @@ func _snap_pattern() -> void:
 func _spray(secs: float) -> void:
 	g.use_water(lpm / 60.0 * secs)
 	if g.water_left <= 0.0 or lpm < 5.0: return
-	var p := nozzle.global_transform * Vector3(0, 0.07, -0.25)
-	var z := -nozzle.global_basis.z
-	var x := z.cross(Vector3.UP if absf(z.y) < 0.98 else Vector3.RIGHT).normalized()
-	var y := x.cross(z)
-	var n := 1 + int(pattern * 5.0)
-	var tn := tan(Stream.half(pattern))
-	var sp := Stream.speed(pattern, bar)
-	var dr := Stream.drag(pattern)
-	var space := get_world_3d().direct_space_state
-	var turn := randf() * TAU
-	for k in n:
-		var a := turn + TAU * k / n
-		var r := tn * sqrt((k + randf()) / n)
-		var v := (z + (x * cos(a) + y * sin(a)) * r).normalized() * sp
-		var q := p
-		var kg := lpm / 60.0 / n    # kilograms a second in this parcel
-		for i in 24:
-			var st := clampf(0.9 / maxf(v.length(), 0.1), 0.02, 0.09)
-			var nx := q + v * st
-			v.y -= 9.8 * st
-			v /= 1.0 + dr * v.length() * st
-			var rq := PhysicsRayQueryParameters3D.create(q, nx, 1 | 4)
-			rq.exclude = [get_rid()]
-			var hit := space.intersect_ray(rq)
-			if hit: wet_at = hit.position
-			if hit:
-				var there: Dictionary = g.sim.sample(hit.position + hit.normal * 0.1)
-				g.fx.sizzle(hit.position + hit.normal * 0.1, clampf((maxf(there.t, there.ts) - 110.0) / 260.0, 0.0, 1.0) * clampf(kg * n / 7.9, 0.0, 1.2))
-				# half of what lands runs off; the splash throws up droplets of its own
-				g.sim.deposit(hit.position + hit.normal * 0.08, secs, lerpf(0.85, 1.5, pattern), kg * 0.93, lerpf(2.2, 1.0, pattern) * kg * n / 7.9)
-				break
-			q = nx
-			var gas: Dictionary = g.sim.sample(q)
-			var out: float = minf(kg, kg * Stream.boil(pattern, bar, gas.t) * st * 2.0)
-			if gas.t > 70.0 and i % 2 == 0:
-				var wide: float = clampf(q.distance_to(p) * tn * 0.8 + 0.3, 0.45, 2.4)
-				var cap_kj: float = 353.0 / (gas.t + 273.0) * 1.1 * 1.675 * wide * wide * wide # heat held per degree
-				var rate: float = minf(out * Stream.LATENT / (cap_kj * maxf(gas.t - 60.0, 20.0)), 12.0)
-				g.sim.deposit(q, secs, wide, 0.0, rate)
-				kg -= rate * cap_kj * (gas.t - 60.0) / Stream.LATENT
-			if q.y < 0.0 or kg < 0.01: break
-
-
-# ------------------------------------------------------------------ body
+	var foaming: bool = g.foaming(lpm / 60.0 * secs)
+	var landed := Jet.throw(g, get_world_3d().direct_space_state, nozzle.global_transform * Vector3(0, 0.07, -0.25), -nozzle.global_basis.z,
+			lpm, bar, pattern, secs, [get_rid()], foaming, 1.0, g.foam_rich if foaming else 1.0)
+	if landed != Vector3.INF: wet_at = landed
 
 func _vitals(dt: float) -> void:
 	var hd := head.global_position

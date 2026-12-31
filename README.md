@@ -30,9 +30,11 @@ It needs a graphics card or chip with Vulkan. A gamepad is picked up as soon as 
 | Doors, people, hydrant, gas | A | E |
 | Crouch | B | C or Ctrl |
 | Helmet lamp | Y | F |
+| Put the line down | View | G |
+| Take a picture | — | F12 (with Shift, without the gauges) |
 | Pause | Menu | Esc |
 
-**Tips:** stay low, because the air near the floor is cooler and clearer. Cool the ceiling before you go in. The thermal camera shows which doors are hot.
+**Tips:** stay low. Smoke and heat build down from the ceiling as a layer and spill under door heads, up stairwells and out of windows, so the air near the floor is cooler and clearer, and an opening above you is where it is all going. Cool the ceiling before you go in. The thermal camera shows which doors are hot.
 
 ### The nozzle
 Click 1 is a straight stream: it throws about 13 m, punches through to the seat of the fire and knocks a burning object out fast, but it does little to the hot gas overhead and gives you no cover. Click 64 is a wide fog: only about 7 m of reach, but it turns the water to steam in the hot layer, drops a room's temperature fast and puts a curtain between you and the radiant heat. The middle of the dial is where most interior work is done. On a big, well-fed fire a straight stream alone will lose; fog wins it.
@@ -45,11 +47,15 @@ Not every call is the same job. Some are a fire in an empty house and the buildi
 
 If you do not get on top of it, the building keeps going. Watch the thin bar at the bottom of the gauges: when it fills, the whole place is alight, the evacuation tones go, and you have thirty seconds to be outside — carrying someone or not. How long that takes is set per call.
 
+The worst calls are not house fires you can walk into with one line. Fuel burning across a garage floor, which water only spreads and foam shuts. A top floor gone and fire through the roof, which is what the gun on the engine is for. Solvent drums alight in a cellar with one way down. A terrace burning on two floors with the row either side of it. Dispatch will not send a department that does not carry what the job needs.
+
 ### The houses
 Bungalows, two-storey houses, a narrow three-storey terrace with low ceilings and two flights of stairs, and a house with a cellar, where the fire is below you and everything it makes comes up the only way out. Some are tidy; some are packed with bagged clothes, newspaper stacked to the hip and plastic tubs in every doorway, which is both more fuel and less room to work.
 
 ### The station
-You start on a small station with a 1800 L cylinder, old kit and one line. Every call pays, and pays better for saving people and saving the building, and earns experience that promotes you. Between calls, *The station* spends it: bigger cylinders, modern turnout gear, lighter sets, a 65 mm attack line, a stronger pump and a bigger tank, and eventually a second firefighter. About ten good calls buys the lot.
+You start as a volunteer company: a second-hand engine, steel cylinders, coats older than you are, and no thermal camera. It is enough to get people out of a house and not much more. Every call pays, and pays better for saving people and saving the building, and earns experience that promotes you. Between calls, *The station* spends it.
+
+The department goes through three eras, and each one is bought as a charter. A **career department** has a modern engine: carbon-fibre sets, a 65 mm attack line, foam on board, a stronger pump, a deck gun on the roof and a second firefighter. A **regional service** fields the far end of the job: long-duration sets, compressed-air foam, a remote monitor and a thermal drone over the roof. Nothing on the list is cosmetic, and each charter opens calls the smaller department is kept away from.
 
 ### Your body
 Air goes out of the set at the rate you are working: about 24 L/min standing still, over 120 L/min running with someone over your shoulder in the heat. A 1800 L cylinder is 15–25 minutes of real work, not an hour. Heat gets through the kit over time and burns build up; crouching and a fog curtain hold it off. Anyone you find is dying on a real clock too — carbon monoxide, hypoxia and burns, each adding up.
@@ -73,7 +79,7 @@ Open the folder in Godot 4.7.2 and press play. The headset version also needs th
 
 Tests (add `--audio-driver Dummy` to keep them silent):
 - `tools/sim_test.tscn -- mode=open|sealed|hose` fire behaviour.
-- `tools/play.tscn -- auto flat do=pad|bot|seat|cool|nozzle|crew|hud mission=0` scripted play. `auto fakevr` runs the headset controls without a headset.
+- `tools/play.tscn -- auto flat do=pad|bot|seat|cool|nozzle|crew|hud|tap|doors|layer|probe|perf mission=0` scripted play. `auto fakevr` runs the headset controls without a headset.
 - `-- perf auto flat q=0` prints frame timings (`q` is 0 handheld, 1 balanced, 2 high).
 
 Made with [Godot Engine](https://godotengine.org/license) and Blender.

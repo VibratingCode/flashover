@@ -220,14 +220,24 @@ def body():
     breathing("breath_hard", 2.0, 1.0, 0.85)
 
     # Your own heart, heard through the mask when things go wrong.
-    s = 2.0
-    x = np.zeros(int(s * R))
-    for at, g, f in ((0.0, 1.0, 54), (0.33, 0.72, 46)):
-        d = 0.26
-        y = sine(np.linspace(f * 1.4, f * 0.7, int(d * R)), d) * env(d, 0.006, 0.055)
-        y += band(noise(d), 60, 340, 2) * env(d, 0.004, 0.04) * 0.5
-        mix(x, y, at, g)
-    out("heart", band(seamless(x, 0.1), 0, 420, 3), 0.9)
+    # Four beats to the loop at about 118 a minute, no two quite alike. (It was
+    # one beat every two seconds: thirty a minute, which is nobody's heart with
+    # the room coming down round them.)
+    beat = 60.0 / 118.0
+    s = beat * 4
+    n = int(s * R)
+    x = np.zeros(n + int(0.4 * R))
+    for k in range(4):
+        for at, g, f in ((0.0, 1.0, 56), (0.17, 0.66, 47)):
+            d = 0.2
+            y = sine(np.linspace(f * 1.4, f * 0.7, int(d * R)), d) * env(d, 0.006, 0.045)
+            y += band(noise(d), 60, 340, 2) * env(d, 0.004, 0.032) * 0.5
+            mix(x, y, 0.06 + k * beat + at + rng.uniform(-0.006, 0.006), g * rng.uniform(0.9, 1.0))
+    # The loop is exactly four beats long and whatever rings past the end is
+    # folded back onto the start, so the tempo does not catch at the join.
+    x = band(x, 0, 420, 3)
+    x[:len(x) - n] += x[n:]
+    out("heart", x[:n], 0.9)
 
     # The set warning you: first the pre-alarm tick, then the full PASS.
     s = 2.0
@@ -472,20 +482,54 @@ def scene():
 # ============================================================== voice and ui
 
 def voices():
-    def cough(p, g=1.0):
-        x = np.zeros(int(1.8 * R))
-        for at in (0.0, 0.36, 0.66):
-            s = 0.3
-            q = t(s)
-            src = np.sign(sine(p * (1.25 - 0.5 * q / s), s)) * 0.35 + noise(s) * 0.6
-            y = band(src, 300, 1200, 2) + 0.6 * band(src, 1200, 2900, 2)
-            y = peak(y, p * 3.4, 4.0, 1.8)
-            y *= env(s, 0.006, 0.075)
-            mix(x, y, at, rng.uniform(0.7, 1.0) * g)
-        return fade(x, 0.002, 0.2)
+    # A cough is not a buzz. The throat shuts, pressure builds, and it lets go:
+    # a burst of air with no pitch at all, shaped by the mouth; then the cords
+    # catch for a moment on the way out and there is a short, falling, rough
+    # voice in it. People cough once, or twice close together, sometimes a third
+    # smaller one, never evenly, and then drag a breath back in. Each take is a
+    # different fit, so no two casualties sound like the same recording.
+    def hack(pitch, size, voiced, mouth):
+        d = rng.uniform(0.2, 0.3) * size
+        q = t(d)
+        air = noise(d)
+        # the mouth: three resonances, falling a little as the jaw drops
+        y = band(air, 380 * mouth, 1300 * mouth, 2) * 1.0
+        y += band(air, 1300 * mouth, 2700 * mouth, 2) * 0.55
+        y += band(air, 2700 * mouth, 5200 * mouth, 2) * 0.16
+        y = peak(y, 760 * mouth, 2.2, 5.0)
+        burst = env(d, 0.004, 0.028 * size) * 1.0 + env(d, 0.02, 0.085 * size) * 0.4
+        y *= burst
+        # the cords catching: rough, falling, late, and under the air not over it
+        f = pitch * np.linspace(1.12, 0.7, len(q)) * (1.0 + 0.035 * np.interp(q, np.linspace(0, d, 24), rng.standard_normal(24)))
+        v = saw(f, d, 14) * (0.55 + 0.45 * band(noise(d), 0, 90, 1) / 0.2)
+        v = band(v, 120, 1900 * mouth, 2)
+        v = peak(v, 620 * mouth, 2.5, 4.0)
+        late = np.clip((q - 0.03 * size) / 0.03, 0, 1) * np.exp(-np.maximum(q - 0.05, 0) / (0.07 * size))
+        y += v * late * 0.5 * voiced
+        return fade(y, 0.001, 0.03)
 
-    out("cough", cough(165), 0.72)
-    out("cough_child", cough(325, 0.85), 0.62)
+    def cough_fit(pitch, mouth=1.0):
+        n = int(rng.choice([1, 2, 2, 3]))
+        x = np.zeros(int(2.4 * R))
+        at = 0.02
+        g = 1.0
+        for i in range(n):
+            mix(x, hack(pitch * rng.uniform(0.93, 1.07), rng.uniform(0.85, 1.15) * (1.0 if i == 0 else 0.86), rng.uniform(0.35, 1.0), mouth * rng.uniform(0.94, 1.06)), at, g)
+            at += rng.uniform(0.24, 0.42) * (1.0 if i == 0 else 0.85)
+            g *= rng.uniform(0.6, 0.85)
+        if rng.random() < 0.6:  # the breath dragged back in afterwards
+            d = rng.uniform(0.45, 0.7)
+            q = t(d)
+            w = band(noise(d), 500 * mouth, 2400 * mouth, 2) * np.sin(np.pi * q / d) ** 1.5
+            w = peak(w, 1100 * mouth * np.float64(1.0), 3.0, 4.0)
+            mix(x, w, at + rng.uniform(0.02, 0.1), 0.11)
+            at += d + 0.1
+        x = x[:int(min(at + 0.3, 2.4) * R)]
+        x = band(x, 110, 6500, 2)
+        return fade(verb(x, 0.25, 0.7, 0.06), 0.001, 0.12)
+
+    for i in range(5): out("cough%d" % i, cough_fit(rng.uniform(105, 190)), 0.6)
+    for i in range(3): out("cough_child%d" % i, cough_fit(rng.uniform(285, 340), 1.22), 0.52)
 
     # Someone not coping: a low, exhausted sound through smoke.
     s = 1.6
@@ -523,10 +567,32 @@ def voices():
         q = t(s)
         return sum(sine(f, s) * np.exp(-q / (d / (1 + i * 0.4))) for i, f in enumerate(freqs))
 
-    x = np.zeros(int(1.3 * R))
-    mix(x, ding([659, 988, 1319]), 0.0)
-    mix(x, ding([880, 1319, 1760]), 0.17, 0.9)
-    out("good", fade(x, 0.002, 0.3), 0.4)
+    # Handing a casualty over is not a point scored, so it gets no chime: it is
+    # control acknowledging you. A mic click, one short dark blip, and done. It
+    # goes out over the radio bus, which filters and squashes it the rest of the
+    # way.
+    s = 0.34
+    q = t(s)
+    x = band(noise(0.012), 900, 5200, 2) * np.exp(-t(0.012) / 0.004)
+    x = np.concatenate([x, np.zeros(int(s * R) - len(x))])
+    blip = (sine(540, s) + sine(810, s) * 0.3) * np.exp(-q / 0.055)
+    x = x * 0.5 + band(blip, 320, 2700, 3)
+    out("ack", fade(x, 0.002, 0.06), 0.45)
+
+    # The old one was two sine dings reaching 1760 Hz: a game show, not a fire.
+    # Two low notes that settle rather than rise, with the body of something
+    # struck instead of a tone generator, and a tail on them.
+    def note(f, s, d):
+        q = t(s)
+        y = sine(f, s) + sine(f * 2.0, s) * 0.22 + sine(f * 3.01, s) * 0.07
+        y *= np.exp(-q / d) * (1.0 - np.exp(-q / 0.006))   # struck, not switched on
+        return band(y, 90, 3200, 3)
+
+    x = np.zeros(int(1.6 * R))
+    mix(x, note(294, 1.5, 0.42), 0.0)          # D4
+    mix(x, note(392, 1.5, 0.52), 0.18, 0.85)   # up a fourth, and let it ring
+    x = verb(x, 1.6, 0.6, 0.16, 0.012, 0.4)
+    out("good", fade(x, 0.003, 0.35), 0.4)
 
     x = np.zeros(int(1.2 * R))
     mix(x, ding([311, 415], 0.9, 0.22), 0.0)

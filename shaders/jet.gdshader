@@ -2,7 +2,7 @@ shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
 #include "world.gdshaderinc"
 // Solid water leaving the tip, breaking into ropes and then drops. The mesh is a unit tube, laid along -Z here.
-uniform float flow = 0.0; uniform float fog = 0.0; uniform float half_a = 0.01; uniform float speed = 25.0;
+uniform float flow = 0.0; uniform float foam = 0.0; uniform float fog = 0.0; uniform float half_a = 0.01; uniform float speed = 25.0;
 varying float z; varying vec3 lit; varying vec3 nw; varying vec3 pw;
 void vertex() {
 	z = 0.5 - VERTEX.y; vec2 ring = VERTEX.xz; float len = mix(3.4, 1.0, fog);
@@ -20,5 +20,5 @@ void fragment() {
 	float solid = mix(0.62, 0.20, fog) * (1.0 - smoothstep(0.35, 1.0, z));
 	float al = clamp(solid + smoothstep(0.42 + 0.25 * z, 0.75, n) * mix(0.75, 0.42, fog), 0.0, 1.0) * (1.0 - smoothstep(0.55, 1.0, z)) * smoothstep(0.0, 0.04, z) * flow;
 	al *= mix(1.0, 0.45 * smoothstep(0.05, 0.6, abs(dot(v, nw))), fog); // the wide cone is a veil, with no outline
-	ALBEDO = tonemap(lit * (0.75 + 1.5 * smoothstep(0.5, 0.8, n) + rim * 1.2)); ALPHA = al;
+	ALBEDO = tonemap(lit * (0.75 + 1.5 * smoothstep(0.5, 0.8, n) + rim * 1.2 + foam * 1.1)); ALPHA = min(al * (1.0 + foam * 0.5), 1.0);
 }

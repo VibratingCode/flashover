@@ -27,6 +27,7 @@ var ready_ok := false
 var running := false
 var speed := 1.0
 var growth := 1.0 # how quickly fire spreads
+var load := 1.0   # how much there is to burn: 3 means everything lasts three times as long
 var pressure_iters := 24
 
 var faces := PackedByteArray()
@@ -38,6 +39,7 @@ var _stage := 0
 var faces_dirty := false
 
 var vol_tex := Texture3DRD.new()
+var flow_tex := Texture3DRD.new()   # the air's velocity, so drawn smoke can travel the way the gas does
 var surf_tex := Texture3DRD.new()
 var light_tex := Texture3DRD.new()
 var face_tex := Texture3DRD.new()
@@ -149,6 +151,7 @@ func _make() -> void:
 	_bind("l10", "light", ["L1", "L0", "A0", "B0", "W0", "FACE", "EMIT", "M"])
 	_bind("output", "output", ["A0", "B0", "W0", "L0", "M", "FACE", "VOL", "SURF", "HIST", "LIST", "PLUME", hdr_buf, blk_buf])
 	vol_tex.texture_rd_rid = tex["VOL"]
+	flow_tex.texture_rd_rid = tex["V0"]
 	surf_tex.texture_rd_rid = tex["SURF"]
 	light_tex.texture_rd_rid = tex["L0"]
 	face_tex.texture_rd_rid = tex["FACE"]
@@ -181,7 +184,7 @@ func _exit_tree() -> void:
 	running = false
 	if true: return # the engine reclaims these at shutdown; freeing them here races pending readbacks
 	if rd == null: return
-	for t in [vol_tex, surf_tex, light_tex, face_tex, mat_tex, list_tex, plume_tex]:
+	for t in [vol_tex, flow_tex, surf_tex, light_tex, face_tex, mat_tex, list_tex, plume_tex]:
 		t.texture_rd_rid = RID()
 	for k in sets: rd.free_rid(sets[k][1])
 	for k in tex: rd.free_rid(tex[k])
@@ -253,6 +256,25 @@ func hollow(a: Vector3i, b: Vector3i) -> void:
 			if b.z / 2 < N.z: faces[idx(Vector3i(x, y, b.z / 2)) + 2] = 0
 
 
+## A window well: a shaft in the earth outside a cellar window, from the
+## window's sill up to the open air, so a window below ground has somewhere
+## to vent to. `a` and `b` are the window's own cells, as set_faces takes them.
+func open_well(axis: int, a: Vector3i, b: Vector3i, outward: float) -> void:
+	var other := 2 if axis == 0 else 0
+	var out_at := a[axis] / 2 - (1 if outward < 0.0 else 0)
+	for k in range(a[other] / 2, (b[other] + 1) / 2):
+		for y in range(a.y, dug + 1):
+			var c := Vector3i.ZERO
+			c[axis] = out_at
+			c[other] = k
+			c.y = y
+			if not has(c): continue
+			var i := idx(c)
+			if y > a.y: faces[i + 1] = 255   # open to the cell under it, all the way up to the grass
+			faces[i + 3] = 255
+	faces_dirty = true
+
+
 func set_indoor(a: Vector3i, b: Vector3i) -> void:
 	for z in range(maxi(a.z / 2, 0), mini(b.z / 2, N.z)):
 		for y in range(maxi(a.y, 0), mini(b.y, N.y)):
@@ -293,14 +315,14 @@ func put_fuel(c: Vector3i, capacity: float, ignite: float, strength: float, kind
 	mats[i + 3] = int(kind * 255.0)
 
 
-func fuel_box(p0: Vector3, p1: Vector3, capacity: float, ignite: float, strength: float) -> void:
+func fuel_box(p0: Vector3, p1: Vector3, capacity: float, ignite: float, strength: float, kind := 1.0) -> void:
 	var q0 := (p0 - org) / HS
 	var q1 := (p1 - org) / HS
 	for z in range(int(q0.z), int(ceilf(q1.z))):
 		for y in range(int(maxf(q0.y, 0.0)), int(ceilf(q1.y))):
 			for x in range(int(q0.x), int(ceilf(q1.x))):
 				var fr := (minf(q1.x, x + 1) - maxf(q0.x, x)) * (minf(q1.y, y + 1) - maxf(q0.y, y)) * (minf(q1.z, z + 1) - maxf(q0.z, z))
-				if fr > 0.12: put_fuel(Vector3i(x, y, z), capacity * clampf(0.35 + fr, 0.0, 1.0), ignite, strength * clampf(0.45 + fr, 0.0, 1.0), 1.0)
+				if fr > 0.12: put_fuel(Vector3i(x, y, z), capacity * clampf(0.35 + fr, 0.0, 1.0), ignite, strength * clampf(0.45 + fr, 0.0, 1.0), kind)
 
 
 ## Lamp emission at a world point; black switches it off.
@@ -342,11 +364,12 @@ func commit_layout() -> void:
 # ------------------------------------------------------------------ interaction
 
 ## Water, gas cooling, heat or blast applied at a point. Values are rates; `secs` is how long this call stands for.
-func deposit(p: Vector3, secs: float, radius: float, water: float, cool := 0.0, heat := 0.0, blast := 0.0) -> void:
+func deposit(p: Vector3, secs: float, radius: float, water: float, cool := 0.0, heat := 0.0, blast := 0.0, foam := false) -> void:
 	if _ndep >= 128: return
 	var q := p - org
 	var k := secs / DT
-	_deps.append_array([q.x, q.y, q.z, maxf(radius, 0.4), water * k, cool * k, heat * k, blast * k])
+	# a negative radius tells the reaction pass that what landed was foam
+	_deps.append_array([q.x, q.y, q.z, maxf(radius, 0.4) * (-1.0 if foam else 1.0), water * k, cool * k, heat * k, blast * k])
 	_ndep += 1
 
 
@@ -448,6 +471,7 @@ func _pc(pad: float) -> PackedByteArray:
 	b.encode_float(32, sky.r)
 	b.encode_float(36, sky.g)
 	b.encode_float(40, sky.b)
+	b.encode_float(44, 1.0 / maxf(load, 0.1))
 	return b
 
 
