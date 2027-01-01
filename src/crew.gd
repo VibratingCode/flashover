@@ -44,6 +44,7 @@ var job := "with"
 var open := false            # the order menu is up
 var pick := 0
 var carrying: Victim = null
+var _after := ""           # an order given while carrying somebody out, kept for when they are down
 var _target := Vector3.ZERO
 var _room := -1
 var _done: Array = []
@@ -119,6 +120,12 @@ func build_menu() -> void:
 func order(id: String) -> void:
 	for o in menu:
 		if o.id != id: continue
+		# Somebody over the shoulder comes first, whatever is said: they go out to
+		# the medics, and the order is picked up again once they are down.
+		if carrying != null and id in ["with", "search", "carry", "vent"]:
+			if id in ["with", "search"]: _after = id
+			radio.emit("I've got %s over my shoulder. Out to the medics first%s." % [carrying.label, ", then I'll search" if id == "search" else ""])
+			return
 		if not (id in ["foam", "gun", "gun_off", "ladder"]): radio.emit(o.say)
 		match id:
 			"ladder": g.ladder_order()
@@ -264,6 +271,11 @@ func _physics_process(dt: float) -> void:
 	_t += dt
 	_hurt(dt)
 	var me := global_position
+	# Nothing takes a firefighter off a carry: whatever set the job, somebody
+	# over the shoulder is taken out to the medics before anything else.
+	if carrying != null:
+		if not is_instance_valid(carrying) or carrying.state != "carried" or carrying.get_parent() != self: carrying = null
+		elif job not in ["out", "back"]: job = "out"
 	match job:
 		"with":
 			# stand off to one side, never a storey below: the gap is taken flat
@@ -318,8 +330,13 @@ func _physics_process(dt: float) -> void:
 					carrying.put_down(g.world, g.street.triage_pos + Vector3(randf_range(-1.2, 1.2), 0.05, randf_range(-0.5, 0.5)), randf() * TAU, true)
 					g.on_rescued(carrying)
 					carrying = null
-					radio.emit("They're with the medics. Coming back to you.")
+					radio.emit("They're with the medics. %s" % ("Going back in to search." if _after == "search" and _hp > 0.7 else "Coming back to you."))
 				job = "with" if _hp > 0.7 else "rest"
+				if _after == "search" and job == "with":
+					job = "search"
+					_done.clear()
+					_room = -1
+				_after = ""
 		"ladder":
 			# fetch it (off the engine, or from where it stands now), carry it round, foot it while it goes up
 			if _lad == null or not is_instance_valid(_lad):

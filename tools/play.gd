@@ -220,6 +220,7 @@ func drive():
 	if a.do == "wreck": await wreck_test(); return
 	if a.do == "site": await site_test(); return
 	if a.do == "grip": await grip_test(); return
+	if a.do == "held": await held_test(); return
 	if a.do == "carlook":
 		await start(int(a.get("mission", 0))); _go(); await secs(0.5)
 		sim.running = false
@@ -1314,6 +1315,55 @@ func grip_test() -> void:
 	print("GRIP line down: hand drawn %s" % str(hm.is_visible_in_tree()))
 	if hm.is_visible_in_tree(): bad += 1; print("GRIP the hand is still drawn on a nozzle lying on the ground")
 	print("GRIP: ", "ALL GOOD" if bad == 0 else "%d WRONG" % bad)
+	leave(0 if bad == 0 else 1)
+
+
+## Somebody over a crew member's shoulder has to reach the medics whatever is
+## said on the radio meanwhile. order=with|search|carry|vent|none is what is
+## said once they have been picked up.
+func held_test() -> void:
+	while state != "menu": await frames(1)
+	var bad := 0
+	Missions.burn_override = 0
+	await start(int(a.get("mission", 1))); _go(); await secs(1.0)
+	var said: String = a.get("order", "with")
+	var all: Array = [crew]
+	if crew2: all.append(crew2)
+	var keep := func() -> void:
+		player.hp = 1.0; player.air_l = player.bottle
+		for v: Victim in victims: v.hp = 1.0
+	# this is about the carry, not the way in: every door is unlocked, and they are sent to search
+	for d: Door in house.doors: d.locked = false
+	for c: Crew in all: c.order("search")
+	var who: Crew = null
+	var t := 0.0
+	while who == null and t < 150.0:
+		await secs(0.5); t += 0.5; keep.call()
+		for c: Crew in all: if c.carrying != null: who = c
+	if who == null:
+		print("HELD nobody was picked up in %d s (jobs %s)" % [int(t), str(all.map(func(c: Crew) -> String: return c.job))]); print("HELD: 1 WRONG"); leave(1); return
+	var got: Victim = who.carrying
+	print("HELD %s picked up after %d s; now saying \"%s\"" % [got.label, int(t), said])
+	# a second one to point at, so "take them out" and "vent" have something to act on
+	if said == "carry":
+		for v: Victim in victims: if v.state == "down": who.global_position = v.global_position + Vector3(1.0, 0.0, 0.0); break
+	if said == "vent" and house.windows.size() > 0: aim(house.windows[0].centre())
+	await secs(0.6)
+	if said != "none":
+		for c: Crew in all: c.order(said)
+	t = 0.0
+	while got.state == "carried" and t < 150.0:
+		await secs(0.5); t += 0.5; keep.call()
+		if int(t * 2.0) % 40 == 0: print("HELD t%03d %s is %s; carrier job %s, %0.1f m from the medics" % [int(t), got.label, got.state, who.job, who.global_position.distance_to(street.triage_pos)])
+	print("HELD after \"%s\": %s is %s after %d s; carrier job %s" % [said, got.label, got.state, int(t), who.job])
+	if got.state != "safe": bad += 1; print("HELD they never reached the medics")
+	await secs(20.0)
+	# and nobody is left hanging on anyone who is not carrying them
+	for v: Victim in victims:
+		var on: Node = v.get_parent()
+		if on is Crew and (on as Crew).carrying != v: bad += 1; print("HELD %s is stuck on a crew member who is not carrying them (state %s)" % [v.label, v.state])
+		if v.state == "carried" and not (on is Crew or on == player): bad += 1; print("HELD %s is marked carried and nobody has them" % v.label)
+	print("HELD: ", "ALL GOOD" if bad == 0 else "%d WRONG" % bad)
 	leave(0 if bad == 0 else 1)
 
 
