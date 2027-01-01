@@ -18,6 +18,9 @@ var grip := [0.0, 0.0]
 var trig := [0.0, 0.0]
 var held := ["", ""]            # nozzle, axe, tic, door, valve, or empty
 var hands_mesh := [null, null]
+var hold_mesh: MeshInstance3D   # desktop only: the left hand, cupped under the nozzle barrel
+const HOLD_TURN := -0.25        # how far round the barrel it sits, so the forearm comes in from the left
+const HOLD_TWIST := 0.12        # and how far it turns either way with the pattern sleeve
 var active := false
 
 # survival
@@ -203,6 +206,15 @@ func _make_nozzle() -> void:
 	var b := MeshBatch.new()
 	b.model("nozzle") # pistol grip at the origin, barrel along -Z, hose behind
 	nozzle.add_child(b.instance(_mat()))
+	# The support hand, on the desktop: a left glove modelled cupped under the
+	# barrel on the pattern sleeve, where the other hand goes on a real branch.
+	# It belongs to the nozzle, so it stays on it whatever the nozzle does.
+	var hb := MeshBatch.new()
+	hb.model("hand_hold")
+	hold_mesh = hb.instance(_mat())
+	hold_mesh.position = Vector3(0, 0.07, -0.118)
+	hold_mesh.visible = false
+	nozzle.add_child(hold_mesh)
 	g.world.add_child(nozzle)
 
 
@@ -624,10 +636,12 @@ func _desk_hands(dt: float) -> void:
 		hand[0].transform = Transform3D(hb * Basis.from_euler(Vector3(0, -0.25, -1.45)), hp0 + hb * (Vector3(0.10, -0.245, -0.56 + kick) + bobv))
 	held[1] = tool if not carrying or tool == "tic" else ""
 	if tool == "nozzle" and nozzle_owner < 0: held[1] = ""
-	# The support hand on the nozzle is not drawn on the desktop for now: its pose
-	# reached across the whole picture and read as a broken arm. It comes back
-	# when the grip is re-posed; the headset is unaffected (real hands there).
+	# On the desktop the left hand is the one modelled on the barrel (hold_mesh);
+	# the free-floating one is for the headset, where it follows a real hand.
 	hands_mesh[0].visible = false
+	hold_mesh.visible = held[1] == "nozzle" and nozzle.visible
+	# it is on the pattern sleeve, so it turns with it
+	hold_mesh.rotation.z = lerpf(hold_mesh.rotation.z, HOLD_TURN + (0.5 - pattern_t) * 2.0 * HOLD_TWIST, minf(1.0, dt * 10.0))
 	hands_mesh[1].visible = held[1] != ""
 
 

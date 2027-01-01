@@ -254,7 +254,7 @@ func play_at(n: String, p: Vector3, db := 0.0, pitch := 0.06) -> void:
 	quietest.stream = bank[name]
 	quietest.global_position = p
 	quietest.volume_db = db
-	quietest.pitch_scale = randf_range(1.0 - pitch, 1.0 + pitch)
+	quietest.pitch_scale = maxf(0.3, randf_range(1.0 - pitch, 1.0 + pitch))   # a spread over 1 must not ask for a pitch of nothing
 	quietest.play()
 
 

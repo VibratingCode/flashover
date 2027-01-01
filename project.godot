@@ -3,7 +3,7 @@ config_version=5
 
 [application]
 config/name="Flashover"
-config/version="0.6.0-beta"
+config/version="0.6.1-beta"
 config/icon="res://icon.png"
 config/description="First-person structural firefighting simulator"
 run/main_scene="res://main.tscn"

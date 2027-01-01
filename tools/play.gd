@@ -219,6 +219,7 @@ func drive():
 	if a.do == "ladder": await ladder_test(); return
 	if a.do == "wreck": await wreck_test(); return
 	if a.do == "site": await site_test(); return
+	if a.do == "grip": await grip_test(); return
 	if a.do == "carlook":
 		await start(int(a.get("mission", 0))); _go(); await secs(0.5)
 		sim.running = false
@@ -1242,6 +1243,78 @@ func site_test() -> void:
 		await snap("view_%d" % vi)
 		vi += 1
 	leave()
+
+
+## The left hand on the nozzle. It has to be on the barrel, not in it and not
+## off it, whatever the nozzle is doing, and the sleeve has to leave the
+## picture at an edge, not end in mid-air.
+func grip_test() -> void:
+	while state != "menu": await frames(1)
+	var bad := 0
+	Missions.burn_override = 0
+	await start(int(a.get("mission", 0))); _go(); await secs(1.0)
+	var hm: MeshInstance3D = player.hold_mesh
+	if hm == null or hm.mesh == null or hm.mesh.get_surface_count() == 0:
+		print("GRIP there is no left hand on the nozzle at all"); print("GRIP: 1 WRONG"); leave(1); return
+	# the barrel as the nozzle model has it: the widest it is, every 4 mm along it
+	var prof := {}
+	var nm: MeshInstance3D = null
+	for c in player.nozzle.get_children(): if c is MeshInstance3D and c != hm: nm = c
+	for v: Vector3 in nm.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+		var k := int(floor(v.z / 0.004))
+		prof[k] = maxf(prof.get(k, 0.0), Vector2(v.x, v.y - 0.07).length())
+	var deep := 0.0
+	var near := 1.0
+	var far := Vector3.ZERO
+	var where := Vector3.ZERO
+	var hv: PackedVector3Array = hm.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	# lift=0.02 moves the hand for this measurement only: it is how this check is shown to be able to fail
+	for twist in [Player.HOLD_TURN + Player.HOLD_TWIST, Player.HOLD_TURN, Player.HOLD_TURN - Player.HOLD_TWIST]:
+		var xf := Transform3D(Basis(Vector3.BACK, twist), hm.position + Vector3(0, float(a.get("lift", "0")), 0))
+		for v: Vector3 in hv:
+			var p: Vector3 = xf * v
+			if (p - hm.position).length() > (far - hm.position).length(): far = p
+			if p.z > -0.066 or p.z < -0.2: continue          # behind the glove is the wrist and the sleeve
+			var k := int(floor(p.z / 0.004))
+			if not prof.has(k): continue
+			var gap: float = Vector2(p.x, p.y - 0.07).length() - float(prof[k])
+			near = minf(near, absf(gap))
+			if -gap > deep: deep = -gap; where = p
+	print("GRIP glove on the barrel: deepest into it %.1f mm (at %s), closest to its surface %.1f mm, %d vertices" % [deep * 1000.0, str(where.snappedf(0.001)), near * 1000.0, hv.size()])
+	if deep > 0.006: bad += 1; print("GRIP the glove is inside the nozzle")
+	if near > 0.003: bad += 1; print("GRIP the glove is not touching the nozzle")
+	var vp := Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size)
+	var shown := func(tag: String) -> void:
+		await frames(3)
+		if not hm.is_visible_in_tree(): bad += 1; print("GRIP %s: the hand is not drawn" % tag)
+		var e: Vector3 = player.nozzle.global_transform * far
+		var on: bool = not player.head.is_position_behind(e) and vp.has_point(player.head.unproject_position(e))
+		var hp: Vector3 = hm.global_position
+		var at: Vector2 = player.head.unproject_position(hp)
+		print("GRIP %-14s hand at %s of the picture, sleeve end %s" % [tag, str((at / vp.size).snappedf(0.01)), "IN VIEW" if on else "off the picture"])
+		if on: bad += 1
+		if not vp.has_point(at): bad += 1; print("GRIP %s: the hand itself is off the picture" % tag)
+		await snap("grip_" + tag)
+	player.pattern_t = 0.0
+	aim(player.head.global_position + Vector3(0.3, -0.05, -1.0)); await shown.call("level")
+	aim(player.head.global_position + Vector3(0.3, -0.7, -1.0)); await shown.call("down")
+	aim(player.head.global_position + Vector3(0.3, 0.7, -1.0)); await shown.call("up")
+	aim(player.head.global_position + Vector3(0.3, -0.05, -1.0))
+	player.auto_fire = true
+	await secs(1.2); await shown.call("stream")
+	player.pattern_t = 0.5; await secs(0.8); await shown.call("half")
+	player.pattern_t = 1.0; await secs(0.8); await shown.call("fog")
+	player.auto_fire = false
+	# gone with the nozzle: on the belt with the axe out, and on the ground
+	player.tool = "axe"; await frames(6)
+	if hm.is_visible_in_tree(): bad += 1; print("GRIP the hand is still drawn with the axe out")
+	await snap("grip_axe")
+	player.tool = "nozzle"; await frames(6)
+	player._desk_drop(); await frames(8)
+	print("GRIP line down: hand drawn %s" % str(hm.is_visible_in_tree()))
+	if hm.is_visible_in_tree(): bad += 1; print("GRIP the hand is still drawn on a nozzle lying on the ground")
+	print("GRIP: ", "ALL GOOD" if bad == 0 else "%d WRONG" % bad)
+	leave(0 if bad == 0 else 1)
 
 
 func _key(code: int, down := true) -> void:

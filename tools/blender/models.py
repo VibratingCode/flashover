@@ -99,6 +99,7 @@ def save(name, crease=35, ao=0.12, floor=0.35, limit=None):
                     k = floor + (1 - floor) * min(col[vi].color[0], 1.0); shade = o.get('paint'); c = L[:3]
                     if shade == 'edge' and p.z < -0.122: c = [0.7, 0.7, 0.72]
                     if shade == 'palm': f = max(0.0, min(1.0, (0.012 - p.x) / 0.03)); c = [c[i] * (1 - f) + (0.42, 0.27, 0.12)[i] * f for i in range(3)]
+                    if shade == 'cup': f = max(0.0, min(1.0, (0.060 - math.hypot(p.x, p.y)) / 0.02)); c = [c[i] * (1 - f) + (0.42, 0.27, 0.12)[i] * f for i in range(3)]
                     seen[key] = base; base += 1; V.append((*p, *nn, c[0] * k, c[1] * k, c[2] * k, L[3], L[6], L[4], L[5]))
                 I.append(seen[key])
     I = np.array(I, np.int32).reshape(-1, 3)[:, ::-1].reshape(-1)       # the engine winds the other way
@@ -126,6 +127,31 @@ def hand():                                              # right glove closed on
         m = 8; T = [a + (b - a) * i / m for i in range(m + 1)]; sweep('tr', [axis(t) for t in T], [rad(t) + up for t in T], look, 40, 1.0, lambda q, an, a=a, b=b: fold(a + (b - a) * q, an) + 0.0006, cap=False)
     sweep('hem', [axis(-0.012), axis(0.0), axis(0.018)], [0.0545, 0.0565, 0.0545], [0.36, 0.27, 0.12, 0, 6, 0.9, 0], 40)
     save('hand', 50, 0.05, 0.3, 9000)
+def hand_hold():                                         # left glove cupped under the nozzle barrel: the barrel runs along z through the origin
+    R = 0.041; A = lambda deg, rho, z: (rho * math.cos(math.radians(deg)), rho * math.sin(math.radians(deg)), z)
+    at = lambda deg, rho, z: Matrix.Rotation(math.radians(deg), 4, 'Z') @ Matrix.Translation((rho, 0, z))
+    p = box('palm', (0, 0, 0), (0.030, 0.084, 0.098), LEATHER, 0.012, 4); p.data.transform(at(238, R + 0.017, -0.002)); parts = [p]
+    Z = (-0.040, -0.014, 0.011, 0.035)                   # index is the one furthest forward: the palm is up and the arm comes from the left
+    for k, z in enumerate(Z):
+        e = (382, 390, 384, 370)[k]; rho = R + 0.0148; pts = curve([A(256, rho + 0.002, z), A(282, rho, z), A(310, rho, z), A(338, rho, z - 0.001), A(362, rho, z - 0.002), A(e, rho - 0.0015, z - 0.003)], 16)
+        r = [0.0150 - 0.0022 * i / 16 + 0.0012 * math.exp(-((i - 5) / 1.6) ** 2) + 0.001 * math.exp(-((i - 11) / 1.6) ** 2) for i in range(17)]; r[0] = 0.013; r[-1] = 0.0085; parts.append(sweep('f', pts, r, LEATHER, 14))
+    parts.append(sweep('t', curve([A(222, R + 0.019, -0.034), A(198, R + 0.018, -0.042), A(172, R + 0.017, -0.048), A(148, R + 0.0165, -0.053), A(128, R + 0.015, -0.056)], 16), [0.019, 0.019, 0.0185, 0.018, 0.0175, 0.017, 0.0165, 0.016, 0.016, 0.0162, 0.016, 0.0155, 0.015, 0.0145, 0.0135, 0.012, 0.008], LEATHER, 14))
+    d = Vector((-0.40, -0.70, 0.59)).normalized(); w0 = Vector(A(214, R + 0.024, 0.010)); W = lambda m: w0 + d * m   # the forearm: down, back and to the left, to where an elbow would be
+    parts.append(sweep('w', curve([W(-0.012), W(0.024), W(0.059), W(0.09)], 10), [0.036, 0.037, 0.0365, 0.035, 0.034, 0.034, 0.035, 0.038, 0.041, 0.043, 0.044], LEATHER, 24, 0.86))
+    g = join(parts); mod(g, 'REMESH', mode='VOXEL', voxel_size=0.0019); mod(g, 'SMOOTH', factor=0.5, iterations=3); bumps(g, 0.0011, 75, seed=5); bumps(g, 0.0016, 26, (1, 0.6, 1), 11); g['paint'] = 'cup'
+    for z in Z:                                          # knuckle guards, back plate, stitched strap
+        p = box('k', (0, 0, 0), (0.011, 0.026, 0.019), DARK, 0.004, 3); p.data.transform(at(298, R + 0.0335, z))
+    p = box('bk', (0, 0, 0), (0.007, 0.052, 0.07), DARK, 0.003, 3); p.data.transform(at(238, R + 0.0345, -0.002)); bumps(p, 0.001, 60)
+    sweep('st', [W(0.047), W(0.063)], [0.0375, 0.038], DARK, 26, 0.88, cap=False)
+    def fold(t, a):
+        u = t * 15 + 0.55 * math.sin(a + 2.1) + 0.9 * noise.noise(Vector((t * 3 + 9, math.cos(a), math.sin(a)))); q = noise.noise(Vector((u, math.cos(a) * 0.9 + 1, math.sin(a) * 0.9)))
+        return 0.0075 * (0.45 - min(abs(q) * 2.2, 1.0)) * (0.55 + 0.6 * math.exp(-t * 4)) + 0.004 * noise.noise(Vector((t * 5, math.cos(a) * 1.3, math.sin(a) * 1.3 + 3)))
+    axis = lambda t: W(0.073 + 0.5 * t) + Vector((0, -0.012 * math.sin(t * 3.1), 0)); rad = lambda t: 0.052 + 0.034 * t
+    N = 100; sweep('sl', [axis(i / N) for i in range(N + 1)], [rad(i / N) for i in range(N + 1)], COAT, 40, 1.0, fold)
+    for a, b, look, up in ((0.075, 0.09, [0.75, 0.82, 0.10, 0, 15, 0.35, 0], 0.0012), (0.09, 0.108, [0.75, 0.76, 0.78, 0, 15, 0.25, 0], 0.0018), (0.108, 0.123, [0.75, 0.82, 0.10, 0, 15, 0.35, 0], 0.0012)):
+        m = 8; T = [a + (b - a) * i / m for i in range(m + 1)]; sweep('tr', [axis(t) for t in T], [rad(t) + up for t in T], look, 40, 1.0, lambda q, an, a=a, b=b: fold(a + (b - a) * q, an) + 0.0006, cap=False)
+    sweep('hem', [axis(-0.012), axis(0.0), axis(0.018)], [0.0545, 0.0565, 0.0545], [0.36, 0.27, 0.12, 0, 6, 0.9, 0], 40)
+    save('hand_hold', 50, 0.05, 0.3, 9000)
 def nozzle():
     pts = []; g = box('grip', (0, 0, 0), (1, 1, 1), RUB, 0.18, 4, 1)
     for v in g.data.vertices:
@@ -256,7 +282,7 @@ def duvet():                                             # falls over a 1.6 m be
     o = obj('duv', bm, [1, 1, 1, 1, 6, 0.95, 0]); c = o.modifiers.new('cl', 'CLOTH'); s = c.settings; s.quality = 7; s.mass = 0.5; s.tension_stiffness = 12; s.compression_stiffness = 8; s.bending_stiffness = 1.4; s.air_damping = 2; c.collision_settings.collision_quality = 3; c.collision_settings.use_self_collision = False; c.point_cache.frame_end = 60
     for fr in range(1, 61): sc.frame_set(fr)
     act(o); bpy.ops.object.modifier_apply(modifier='cl'); mod(o, 'SOLIDIFY', thickness=0.035, offset=1.0); mod(o, 'SMOOTH', factor=0.5, iterations=2); bumps(o, 0.007, 6); save('duvet', 80, 0.12, 0.35, 14000)
-for n, f in dict(hand=hand, nozzle=nozzle, axe=axe, sofa_wide=lambda: sofa(2.1, 'sofa_wide'), armchair=lambda: sofa(1.0, 'armchair'), pillow=pillow, duvet=duvet, car=car).items():
+for n, f in dict(hand=hand, hand_hold=hand_hold, nozzle=nozzle, axe=axe, sofa_wide=lambda: sofa(2.1, 'sofa_wide'), armchair=lambda: sofa(1.0, 'armchair'), pillow=pillow, duvet=duvet, car=car).items():
     if ONLY and n not in ONLY: continue
     wipe(); f()
     if True:                                             # contact sheet
@@ -264,7 +290,7 @@ for n, f in dict(hand=hand, nozzle=nozzle, axe=axe, sofa_wide=lambda: sofa(2.1, 
             if o.get('skip'): o.hide_render = True; continue
         mt = bpy.data.materials['m']; mt.use_nodes = True; nt = mt.node_tree; bs = nt.nodes['Principled BSDF']; bs.inputs['Base Color'].default_value = (0.35, 0.3, 0.24, 1); bs.inputs['Roughness'].default_value = 0.6
         pts = np.array([o.matrix_world @ v.co for o in sc.objects if o.type == 'MESH' and not o.get('skip') for v in o.data.vertices]); c = (pts.min(0) + pts.max(0)) / 2; R = np.linalg.norm(pts.max(0) - pts.min(0))
-        cd = bpy.data.cameras.new('c'); co = bpy.data.objects.new('c', cd); sc.collection.objects.link(co); sc.camera = co; e = Vector(c) + Vector((-0.75, 0.62, 0.95) if n in ('hand', 'nozzle', 'axe') else (0.6, 0.6, 1.0)).normalized() * R * 1.75; co.location = e
+        cd = bpy.data.cameras.new('c'); co = bpy.data.objects.new('c', cd); sc.collection.objects.link(co); sc.camera = co; e = Vector(c) + Vector((-0.75, 0.62, 0.95) if n in ('hand', 'hand_hold', 'nozzle', 'axe') else (0.6, 0.6, 1.0)).normalized() * R * 1.75; co.location = e
         z = (e - Vector(c)).normalized(); x = Vector((0, 1, 0)).cross(z).normalized(); y = z.cross(x); co.rotation_euler = Matrix((x, y, z)).transposed().to_euler(); cd.clip_start = 0.01
         l = bpy.data.lights.new('l', 'SUN'); l.energy = 3; lo = bpy.data.objects.new('l', l); sc.collection.objects.link(lo); lo.rotation_euler = co.rotation_euler; lo.rotation_euler.x -= 0.7; lo.rotation_euler.z += 0.5
         sc.world.use_nodes = True; sc.world.node_tree.nodes['Background'].inputs[1].default_value = 0.6; sc.render.resolution_x = sc.render.resolution_y = 420; sc.cycles.samples = 32; sc.render.filepath = f'{OUT}/../_prev_{n}.png'; bpy.ops.render.render(write_still=True); sc.cycles.samples = 64
