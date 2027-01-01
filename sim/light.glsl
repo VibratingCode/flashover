@@ -34,3 +34,4 @@ void main() {
 	if (f.a > 0.5) r.rgb = mix(r.rgb, pc.sky.rgb, 0.35);
 	imageStore(L1, c, min(r, vec4(12.0)));
 }
+

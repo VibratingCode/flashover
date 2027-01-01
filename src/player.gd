@@ -34,10 +34,20 @@ var cohb := 0.004               # a little carbon monoxide to start with, as any
 const BOTTLE := 1800.0          # litres of free air in a 6.8 litre, 300 bar cylinder
 var bottle := BOTTLE            # what the station actually issues
 var kit_heat := 1.0             # how fast heat gets through the coat
+var kit_burn := 1.0             # how fast a burn takes hold once the skin is hot enough
+var kit_leak := 1.0             # how much smoke the mask lets past
+var carry_k := 0.72             # your pace with somebody over your shoulder
+var lamp_k := 1.0               # how bright the helmet lamp is
 var kit_work := 1.0             # how hard the set is to carry
+var resting := false            # cooling off at the engine
 var has_tic := true             # a volunteer company starts without a thermal camera
 var kick := 1.0                 # how hard the line pushes back; a line of foam and air is half water
 var air_l := BOTTLE
+var ladder: Ladder = null       # the ladder I am on
+var ladder_t := 0.0             # how far up it, in metres
+var _thru_t := -1.0             # stepping through the window at the top: seconds in, -1 when not
+var _thru: Array = []           # from, over the sill, to
+var _thru_on := false           # ends on the ladder (true) or in the room (false)
 var carrying: Victim = null
 var here := {t = 20.0, s = 0.0, burn = 0.0, ts = 20.0, l = 0.0, o = 1.0, g = 0.0, w = 0.0}
 
@@ -59,6 +69,7 @@ var _wheel_ms := 0
 var nozzle: Node3D
 var nozzle_owner := -1          # hand index, -1 on the ground
 var hose: HoseLine
+var _back_ms := 0
 
 # tools
 var axe: Node3D
@@ -109,33 +120,9 @@ var _shake := 0.0
 var prompt := ""
 var _bob := 0.0
 var _arc_t := 0.0
-## A body that slides can walk a slope but not climb a kerb, and a house is
-## full of kerbs: a threshold, a hearth, the edge of a landing, a board that
-## has come down. So when a move on the ground gets nowhere, see whether the
-## thing in the way is low enough to step onto, and if it is, step onto it.
-const STEP := 0.32
-
+## Stepping onto a kerb, a threshold or a fallen board: the same rule the crew walk by.
 func _step_up(want: Vector3, from: Vector3, dt: float) -> void:
-	var sp := want.length()
-	if sp < 0.15: return
-	var went := Vector3(global_position.x - from.x, 0.0, global_position.z - from.z).dot(want / sp)
-	if went > sp * dt * 0.35: return                               # getting there: leave it alone
-	var probe := want / sp * maxf(sp * dt, 0.03) * 2.5
-	var xf := global_transform
-	# Only when something is in the way at foot level. Setting off from a
-	# standstill is slow too, and without this the first paces of every walk
-	# were taken as "stuck" and thrown forward: a tap on a key was a lurch.
-	if not test_move(xf, probe): return
-	if test_move(xf, Vector3(0.0, STEP, 0.0)): return              # no room overhead
-	xf.origin.y += STEP
-	if test_move(xf, probe): return                                # shut up there too: a wall
-	xf.origin += probe
-	var land := KinematicCollision3D.new()
-	if not test_move(xf, Vector3(0.0, -STEP - 0.05, 0.0), land): return   # nothing to stand on
-	if land.get_normal().angle_to(Vector3.UP) > floor_max_angle: return
-	var to: Vector3 = xf.origin + land.get_travel()
-	if to.y - global_position.y < 0.02: return                     # level or a drop: not a step
-	global_position = to + Vector3(0.0, 0.003, 0.0)
+	Walker.step_up(self, want, from, dt)
 
 
 var _prev_btn := {}
@@ -148,10 +135,10 @@ func setup(game: Node, use_vr: bool) -> void:
 	Door.walker = self
 	collision_layer = 2
 	collision_mask = 1
-	floor_max_angle = deg_to_rad(52)
-	floor_snap_length = 0.35
+	floor_max_angle = deg_to_rad(Walker.SLOPE)
+	floor_snap_length = Walker.SNAP
 	cap = CapsuleShape3D.new()
-	cap.radius = 0.24
+	cap.radius = Walker.RADIUS
 	cap.height = 1.6
 	shape = CollisionShape3D.new()
 	shape.shape = cap
@@ -303,6 +290,8 @@ func spawn(p: Vector3, face: float) -> void:
 	burns = 0.0; cohb = 0.0; effort = 0.0 # hp is read from these each frame: a new call starts clean
 	hp = 1.0; air = 1.0; heat = 0.0
 	if carrying: carrying = null
+	ladder = null
+	_thru_t = -1.0
 	for i in 2:
 		held[i] = ""
 	nozzle_owner = -1
@@ -357,7 +346,7 @@ func _process(dt: float) -> void:
 		if not vr: for h in hands_mesh: h.visible = false
 	RenderingServer.global_shader_parameter_set("lamp_pos", head.global_position + head.global_basis * Vector3(0.09, 0.1, -0.04))
 	RenderingServer.global_shader_parameter_set("lamp_dir", -(head.global_basis * Basis(Vector3.RIGHT, -0.06)).z)
-	RenderingServer.global_shader_parameter_set("lamp_on", 1.0 if lamp else 0.0)
+	RenderingServer.global_shader_parameter_set("lamp_on", lamp_k if lamp else 0.0)
 	rim_mat.set_shader_parameter("hurt", clampf(1.0 - hp, 0.0, 1.0))
 	rim_mat.set_shader_parameter("heat", clampf(heat, 0.0, 1.0))
 	rim_mat.set_shader_parameter("fade", fade)
@@ -367,6 +356,9 @@ func _process(dt: float) -> void:
 
 func _physics_process(dt: float) -> void:
 	if g == null: return
+	if _back_ms > 0 and Time.get_ticks_msec() - _back_ms >= 380:
+		_back_ms = 0
+		pull_line()
 	var move := Vector2.ZERO
 	var run := false
 	if vr:
@@ -396,7 +388,8 @@ func _physics_process(dt: float) -> void:
 		move = move.limit_length(1)
 		if ls.length() < 0.4: pad_run = false
 		run = Input.is_physical_key_pressed(KEY_SHIFT) or pad_run
-		var want := 1.0 if pad_crouch or Input.is_physical_key_pressed(KEY_CTRL) or Input.is_physical_key_pressed(KEY_C) else 0.0
+		var want := 1.0 if _thru_t >= 0.0 or pad_crouch or Input.is_physical_key_pressed(KEY_CTRL) or (Input.is_physical_key_pressed(KEY_C) and not radio_open) else 0.0
+		if ladder != null and _thru_t < 0.0: want = 0.0
 		crouch = move_toward(crouch, want, dt * 3.4)
 		head.position.y = lerpf(STAND, 0.72, crouch) + sin(_bob * 2.0) * 0.012
 	var hh := clampf(head.position.y + origin.position.y + 0.1, 0.55, 2.0)
@@ -407,24 +400,26 @@ func _physics_process(dt: float) -> void:
 	var sp := 1.55
 	if hh < 1.15: sp = 1.05
 	elif run and not carrying: sp = 2.9
-	if carrying: sp *= 0.72
+	if carrying: sp *= carry_k
 	if nozzle_owner >= 0: sp *= 1.0 - 0.36 * clampf(push / 284.0, 0.0, 1.2)
 	sp *= 1.0 - 0.3 * effort
 	if hp < 0.35: sp *= 0.8
 	var v := dir * sp
-	if hose and (nozzle_owner >= 0 or slung) and hose.length >= HoseLine.MAX_LEN - 0.2:
+	if hose and (nozzle_owner >= 0 or slung) and hose.length >= hose.max_len - 0.2:
 		var back := hose.tip() - global_position
 		back.y = 0
 		if v.dot(back) < 0.0 and back.length() > 0.4:
 			v = Vector3.ZERO
 			prompt = "Line is stretched to its full length"
-	velocity.x = lerpf(velocity.x, v.x, minf(1.0, dt * 11.0))
-	velocity.z = lerpf(velocity.z, v.z, minf(1.0, dt * 11.0))
-	velocity.y = velocity.y - 9.8 * dt if not is_on_floor() else -0.2
-	var grounded := is_on_floor()
-	var before := global_position
-	move_and_slide()
-	if grounded: _step_up(v, before, dt)
+	if ladder != null or _thru_t >= 0.0: _climb(move, dt)
+	else:
+		velocity.x = lerpf(velocity.x, v.x, minf(1.0, dt * 11.0))
+		velocity.z = lerpf(velocity.z, v.z, minf(1.0, dt * 11.0))
+		velocity.y = velocity.y - 9.8 * dt if not is_on_floor() else -0.2
+		var grounded := is_on_floor()
+		var before := global_position
+		move_and_slide()
+		if grounded: _step_up(v, before, dt)
 	if global_position.y < -5.0: global_position = Vector3(0, 0.2, 9)
 	var hs := Vector2(velocity.x, velocity.z).length()
 	if is_on_floor() and hs > 0.4:
@@ -496,7 +491,13 @@ func _unhandled_input(e: InputEvent) -> void:
 		yaw -= e.relative.x * 0.0021
 		pitch = clampf(pitch - e.relative.y * 0.0021, -1.45, 1.45)
 	if not active: return
-	if e is InputEventJoypadButton and e.pressed: _pad_button(e.button_index)
+	if e is InputEventJoypadButton:
+		if e.button_index == JOY_BUTTON_BACK: # a tap puts the line down; held, it hauls the slack in
+			if e.pressed: _back_ms = Time.get_ticks_msec()
+			elif _back_ms > 0:
+				_back_ms = 0
+				_desk_drop()
+		elif e.pressed: _pad_button(e.button_index)
 	if e is InputEventMouseButton and e.pressed:
 		if e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_RIGHT] and tool == "nozzle":
 			if e.button_index == MOUSE_BUTTON_RIGHT: _snap_pattern()
@@ -513,6 +514,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_F: lamp = not lamp
 			KEY_E: _desk_use()
 			KEY_G: _desk_drop()
+			KEY_H: pull_line()
 			KEY_R: if tool == "nozzle": turn_nozzle(1)
 			KEY_Q: if tool == "nozzle": turn_nozzle(-1)
 
@@ -622,8 +624,99 @@ func _desk_hands(dt: float) -> void:
 		hand[0].transform = Transform3D(hb * Basis.from_euler(Vector3(0, -0.25, -1.45)), hp0 + hb * (Vector3(0.10, -0.245, -0.56 + kick) + bobv))
 	held[1] = tool if not carrying or tool == "tic" else ""
 	if tool == "nozzle" and nozzle_owner < 0: held[1] = ""
-	hands_mesh[0].visible = held[1] == "nozzle"
+	# The support hand on the nozzle is not drawn on the desktop for now: its pose
+	# reached across the whole picture and read as a broken arm. It comes back
+	# when the grip is re-posed; the headset is unaffected (real hands there).
+	hands_mesh[0].visible = false
 	hands_mesh[1].visible = held[1] != ""
+
+
+# ------------------------------------------------------------------ ladders
+
+## The ladder in front of you that you could get onto: {obj, top}. From the
+## ground you have to be at its foot and looking at it; from inside, at the
+## window it stands under, with the glass out.
+func _ladder_near() -> Dictionary:
+	if vr or ladder != null or _thru_t >= 0.0: return {}
+	var a := head.global_position
+	var f := -head.global_basis.z
+	for l: Ladder in g.ladders():
+		var to: Vector3 = l.where(1.4) + Vector3(0, 0.3, 0) - a
+		if global_position.distance_to(l.mount) < 1.5 and to.normalized().dot(f) > 0.55: return {obj = l, top = false}
+		if l.open() and l.window != null and Vector2(global_position.x - l.into.x, global_position.z - l.into.z).length() < 1.25 and absf(global_position.y - l.into.y) < 0.8:
+			var tw: Vector3 = l.window.centre() - a
+			if tw.normalized().dot(f) > 0.5: return {obj = l, top = true}
+	return {}
+
+
+func _mount(l: Ladder, top: bool) -> void:
+	if nozzle_owner >= 0 and hose and hose.length >= hose.max_len - 0.5:
+		message.emit("The line will not reach up there. Put it down or haul some slack.", 3.5)
+		return
+	ladder = l
+	velocity = Vector3.ZERO
+	if top:
+		ladder_t = l.span()
+		_thru = [global_position, _sill(l), l.where(ladder_t)]
+		_thru_t = 0.0
+		_thru_on = true
+	else:
+		ladder_t = 0.0
+		global_position = l.where(0.0)
+		g.sfx.play_at("step", global_position, -8.0)
+	g.once("ladder", "W climbs, S comes down. At the top, go through the window, or break the glass first.", 6.0)
+
+
+func _sill(l: Ladder) -> Vector3:
+	return l.window.global_position + Vector3(0, 0.06, 0) if l.window else l.head
+
+
+func _dismount() -> void:
+	var l := ladder
+	ladder = null
+	_thru_t = -1.0
+	velocity = Vector3.ZERO
+	if l != null and is_instance_valid(l): global_position = l.mount + Vector3(0, 0.05, 0)
+
+
+## On the ladder: up and down it a rung at a time, and through the window at the top.
+func _climb(move: Vector2, dt: float) -> void:
+	velocity = Vector3.ZERO
+	if _thru_t >= 0.0:
+		# bent double over the sill: crouch first, then across
+		_thru_t += dt
+		var k := clampf((_thru_t - 0.3) / 0.9, 0.0, 1.0)
+		k = k * k * (3.0 - 2.0 * k)
+		var a: Vector3 = _thru[0]
+		var m: Vector3 = _thru[1]
+		var b: Vector3 = _thru[2]
+		global_position = a.lerp(m, k * 2.0) if k < 0.5 else m.lerp(b, k * 2.0 - 1.0)
+		if k >= 1.0:
+			_thru_t = -1.0
+			if not _thru_on:
+				ladder = null
+				g.sfx.play_at("step_soft", global_position, -6.0)
+		return
+	if not is_instance_valid(ladder) or not ladder.footed:
+		_dismount()
+		return
+	var up := -move.y
+	var sp := 0.5 if carrying else 0.95
+	sp *= 1.0 - 0.3 * effort
+	var top: float = ladder.span()
+	var was := ladder_t
+	ladder_t = clampf(ladder_t + up * sp * dt, 0.0, top)
+	global_position = ladder.where(ladder_t)
+	if int(ladder_t / 0.3) != int(was / 0.3):
+		g.sfx.play_at("step", global_position, -13.0, 0.1)
+		if randf() < 0.3: g.sfx.play_at("gear", global_position + Vector3.UP, -22.0, 0.14)
+	# a climb is work, more so with somebody over your shoulder
+	if absf(up) > 0.3: effort = minf(1.0, effort + dt * (0.03 if carrying else 0.012) * (1.0 if up > 0.0 else 0.5))
+	if ladder_t <= 0.001 and up < -0.5: _dismount()
+	elif ladder_t >= top - 0.001 and up > 0.5 and ladder.open():
+		_thru = [global_position, _sill(ladder), ladder.into]
+		_thru_t = 0.0
+		_thru_on = false
 
 
 func _axe_ray() -> void:
@@ -642,7 +735,7 @@ func _look_target() -> Dictionary:
 	for v in g.victims:
 		if v.state == "down" and not carrying:
 			var d: Vector3 = v.chest() - a
-			if d.length() < 2.1 and d.normalized().dot(f) > 0.72: return {kind = "victim", obj = v}
+			if d.length() < 2.1 and d.normalized().dot(f) > 0.72 and Crew.can_reach(g, self, a, v): return {kind = "victim", obj = v}
 	var q := PhysicsRayQueryParameters3D.create(a, a + f * 1.9, 1 | 4)
 	q.exclude = [get_rid()]
 	var r := get_world_3d().direct_space_state.intersect_ray(q)
@@ -657,6 +750,15 @@ func _look_target() -> Dictionary:
 
 
 func _desk_use() -> void:
+	if _thru_t >= 0.0: return
+	if ladder != null:
+		if ladder_t < 0.8: _dismount()
+		else: message.emit("Climb down first.", 2.0)
+		return
+	var ln := _ladder_near()
+	if not ln.is_empty():
+		_mount(ln.obj, ln.top)
+		return
 	if carrying:
 		_lower()
 		return
@@ -676,6 +778,19 @@ func _desk_use() -> void:
 ## the hose comes with you and stops you at its full length; on the floor it
 ## stays where it is, shut, and you are free to search past the end of it or
 ## to carry somebody. It is still there when you come back for it.
+## Haul the slack out of the line, so it runs the shortest way back to the pump.
+func pull_line() -> void:
+	if not active or hose == null or carrying: return
+	var was := hose.length
+	var got := hose.pull(g.house)
+	if got <= 0.0:
+		message.emit("The line is already as short as it will go: %d of %d metres out." % [int(round(hose.length)), int(hose.max_len)], 2.5)
+		return
+	effort = minf(1.0, effort + 0.08 + got * 0.012)
+	g.sfx.play_at("hose_drag", global_position + Vector3(0, 0.3, 0), -5.0, 0.08)
+	message.emit("Line hauled in: %d metres taken up, %d of %d out." % [int(round(got)), int(round(hose.length)), int(hose.max_len)], 3.0)
+
+
 func _desk_drop() -> void:
 	if not active or vr: return
 	if carrying: return
@@ -754,7 +869,7 @@ func _tools(dt: float) -> void:
 	if vr: _vr_hands(dt)
 	else: _desk_prompt(dt)
 	_axe_cool -= dt
-	var hyd := Stream.solve(g.pump_bar if g.water_left > 0.0 else 0.0, nozzle.global_position.y - 0.6, hose.bends if hose else 0, maxf(flow, 0.02))
+	var hyd := Stream.solve(g.pump_bar + (float(g.kit.hyd_bar) if g.hydrant_on else 0.0) if g.water_left > 0.0 else 0.0, nozzle.global_position.y - 0.6, hose.bends if hose else 0, maxf(flow, 0.02))
 	bar = hyd.x
 	lpm = hyd.y if flow > 0.04 else 0.0
 	push = Stream.reaction(lpm, bar, pattern) * kick
@@ -1064,8 +1179,22 @@ func _work(s: Dictionary, dt: float) -> void:
 
 
 func _desk_prompt(dt: float) -> void:
-	var t := _look_target()
 	var e: String = g.key("E", "A") + "  "
+	if ladder != null or _thru_t >= 0.0:
+		_hold = 0.0
+		hold_target = ""
+		if _thru_t >= 0.0 or not is_instance_valid(ladder): return
+		if ladder_t >= ladder.span() - 0.05:
+			prompt = (g.key("W", "stick up") + "  Through the window") if ladder.open() else "The glass is in. Break it with the axe (%s)" % g.key("2", "RB")
+		elif ladder_t < 0.8: prompt = e + "Step off"
+		return
+	var ln := _ladder_near()
+	if not ln.is_empty():
+		prompt = e + ("Out onto the ladder" if ln.top else "Climb the ladder")
+		_hold = 0.0
+		hold_target = ""
+		return
+	var t := _look_target()
 	if carrying: prompt = e + "Set down"
 	match t.get("kind", ""):
 		"victim": prompt = e + "Lift %s" % t.obj.label
@@ -1144,11 +1273,18 @@ func _vitals(dt: float) -> void:
 	skin += (kw * kit_heat * (0.55 if easy else 1.0) - (skin - 36.8) * 0.75) * dt * 0.42
 	skin = clampf(skin, 36.0, 90.0)
 	heat = clampf((skin - 37.0) / 7.0, 0.0, 1.4)                                       # 44 C is where skin starts to hurt
-	if skin > 44.0: burns += pow(skin - 43.0, 2.0) * 0.0023 * dt
+	if skin > 44.0: burns += pow(skin - 43.0, 2.0) * 0.0023 * dt * kit_burn
+	if float(g.kit.meter) > 0.0 and here.g > 0.13 and here.t > 150.0:
+		g.once("meter", "Your meter's going off. That room is full of unburnt gas: cool it before you give it air.", 5.0)
+	# rehab: iced water and a seat on the tailboard, for a department that has them
+	resting = float(g.kit.rehab) > 0.0 and not inside and here.s < 0.02 and global_position.distance_to(g.street.tool_pos) < 3.2
+	if resting:
+		skin -= (skin - 36.8) * 1.6 * dt
+		effort = maxf(0.0, effort - 0.14 * dt)
 	# effort builds while you work hard or cook, and clears when you stop
 	effort = clampf(effort + (work - 26.0) * 0.0013 * dt + maxf(skin - 39.0, 0.0) * 0.004 * dt - (0.03 if work < 20.0 else 0.0) * dt, 0.0, 1.0)
 	# the mask is good, but a bad seal under exertion lets a little in, and none once the bottle is dry
-	var leak: float = (0.015 if air_l > 0.0 else 1.0) * (1.0 + effort)
+	var leak: float = (0.015 * kit_leak if air_l > 0.0 else 1.0) * (1.0 + effort)
 	cohb += 3.317e-7 * pow(here.co * 10000.0 * leak, 1.036) * work * (dt / 60.0)
 	if not inside and here.s < 0.02 and here.t < 45.0:
 		cohb = maxf(0.0, cohb - 0.0022 * dt)   # back on the step, on oxygen, it washes out
@@ -1159,6 +1295,29 @@ func _vitals(dt: float) -> void:
 	if hp <= 0.0:
 		hp = 0.0
 		died.emit("Your air ran out." if air_l <= 0.0 and burns < 0.5 else ("The smoke got past your mask." if cohb > 0.3 else "The heat brought you down."))
+
+
+## The rapid intervention crew got to you. You come round on the street:
+## burnt, poisoned, with a fresh cylinder, and the line still where you dropped it.
+func pulled_out(to: Vector3) -> void:
+	_drop_nozzle()
+	ladder = null
+	_thru_t = -1.0
+	global_position = to
+	velocity = Vector3.ZERO
+	burns = minf(burns, 0.5)
+	cohb = minf(cohb, 0.06)
+	skin = 37.5
+	effort = 0.5
+	air_l = maxf(air_l, bottle * 0.5)
+	air = air_l / bottle
+	hp = clampf(1.0 - burns - clampf(cohb / 0.4, 0.0, 1.0), 0.05, 1.0)
+
+
+## The good camera has four times the pixels and a wider lens.
+func fit_tic(good: bool) -> void:
+	tic_view.size = Vector2i(512, 384) if good else Vector2i(256, 192)
+	tic_cam.fov = 62.0 if good else 48.0
 
 
 func blast(from: Vector3, power: float) -> void:

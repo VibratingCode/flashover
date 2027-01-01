@@ -79,19 +79,22 @@ def cushion(name, ctr, size, look, puff=0.42, wr=0.006, seed=0.0, piping=True, r
         ring = [(u, -1) for u in np.linspace(-1, 1, 14)[:-1]] + [(1, v) for v in np.linspace(-1, 1, 14)[:-1]] + [(u, 1) for u in np.linspace(1, -1, 14)[:-1]] + [(-1, v) for v in np.linspace(1, -1, 14)]
         pts = [Vector((u * w * 0.5 * (1 - 0.045 * abs(u * v) ** 3), 0, v * d * 0.5 * (1 - 0.045 * abs(u * v) ** 3))) for u, v in ring]; p = sweep(name + 'p', pts, 0.0065, [look[0] * 0.8, look[1] * 0.8, look[2] * 0.8] + look[3:], 6, cap=False); p.data.transform(M); out.append(p)
     bmesh.ops.transform(bm, matrix=M, verts=bm.verts); return [obj(name, bm, look)] + out
+FACE = {}; LOOKS = {}                                    # per object: each face's slot, and the look for each slot
 def save(name, crease=35, ao=0.12, floor=0.35, limit=None):
     """Bake creases into the colours, then write one mesh."""
     sc.world.light_settings.distance = ao; objs = [o for o in sc.objects if o.type == 'MESH' and not o.get('skip')]; V = []; I = []; base = 0
     for o in objs:
         if limit and len(o.data.polygons) * 2 > limit: mod(o, 'DECIMATE', ratio=limit / (len(o.data.polygons) * 2))
-        me = o.data; act(o); bpy.ops.object.shade_smooth_by_angle(angle=math.radians(crease)); a = me.color_attributes.new('ao', 'FLOAT_COLOR', 'POINT'); me.color_attributes.active_color = a; me.materials.clear(); me.materials.append(bpy.data.materials.get('m') or bpy.data.materials.new('m'))
+        me = o.data; act(o); FACE[o.name] = [f.material_index for f in me.polygons]; bpy.ops.object.shade_smooth_by_angle(angle=math.radians(crease)); a = me.color_attributes.new('ao', 'FLOAT_COLOR', 'POINT'); me.color_attributes.active_color = a; me.materials.clear(); me.materials.append(bpy.data.materials.get('m') or bpy.data.materials.new('m'))
     bpy.ops.object.select_all(action='DESELECT')
     for o in objs: act(o); bpy.ops.object.bake(type='AO', target='VERTEX_COLORS')
     for o in objs:
-        me = o.data; me.calc_loop_triangles(); L = o['look']; col = me.color_attributes['ao'].data; seen = {}
+        me = o.data; me.calc_loop_triangles(); L = o['look']; col = me.color_attributes['ao'].data; seen = {}; many = LOOKS.get(o.name); fl = FACE.get(o.name, [])
         for t in me.loop_triangles:
+            mi = fl[t.polygon_index] if many and t.polygon_index < len(fl) else 0
+            if many: L = many[min(mi, len(many) - 1)]
             for li, vi, nn in zip(t.loops, t.vertices, t.split_normals):
-                p = o.matrix_world @ me.vertices[vi].co; key = (vi, round(nn[0], 2), round(nn[1], 2), round(nn[2], 2))
+                p = o.matrix_world @ me.vertices[vi].co; key = (vi, mi, round(nn[0], 2), round(nn[1], 2), round(nn[2], 2))
                 if key not in seen:
                     k = floor + (1 - floor) * min(col[vi].color[0], 1.0); shade = o.get('paint'); c = L[:3]
                     if shade == 'edge' and p.z < -0.122: c = [0.7, 0.7, 0.72]
@@ -176,6 +179,73 @@ def sofa(w, name):
     for x in (-1, 1):
         for z in (-1, 1): sweep('foot', [(x * (w * 0.5 - 0.1), 0.0, z * 0.33), (x * (w * 0.5 - 0.1), 0.06, z * 0.33), (x * (w * 0.5 - 0.1), 0.12, z * 0.33)], [0.018, 0.026, 0.032], [0.10, 0.06, 0.035, 0, 7, 0.4, 0], 14)
     save(name, 60, 0.14, 0.32)
+def car(name='car'):
+    """A five-door hatchback. Front is +z. The body is one lofted shell with its glass let into it; the paint takes the colour given in game."""
+    PAINT = [1, 1, 1, 1, 0, 0.2, 0.45]; GLASS = [0.014, 0.018, 0.022, 0, 0, 0.03, 0]; BLACK = [0.022, 0.022, 0.024, 0, 0, 0.6, 0]; ALLOY = [0.6, 0.61, 0.63, 0, 0, 0.22, 1]
+    # stations from the tail forward: z, half width, underside, belt, top, cabin
+    S = [(-2.15, 0.56, 0.40, 0.60, 0.68, 0), (-2.11, 0.79, 0.29, 0.80, 0.88, 0), (-1.99, 0.86, 0.23, 0.93, 1.02, 0), (-1.84, 0.875, 0.21, 0.94, 1.13, 1),
+         (-1.42, 0.885, 0.20, 0.94, 1.40, 1), (-1.28, 0.885, 0.20, 0.94, 1.425, 1), (-0.30, 0.89, 0.20, 0.93, 1.46, 1), (-0.21, 0.89, 0.20, 0.93, 1.46, 1),
+         (0.52, 0.885, 0.20, 0.92, 1.41, 1), (1.14, 0.87, 0.20, 0.91, 1.00, 1), (1.27, 0.865, 0.20, 0.90, 0.955, 0), (1.80, 0.84, 0.22, 0.80, 0.87, 0),
+         (2.07, 0.77, 0.29, 0.70, 0.75, 0), (2.15, 0.55, 0.40, 0.58, 0.63, 0)]
+    bm = bmesh.new(); rings = []; cl = bm.edges.layers.float.get('crease_edge') or bm.edges.layers.float.new('crease_edge')
+    for z, hw, bot, belt, top, cab in S:
+        rw, ry = (hw - 0.15 - 0.11 * min((top - belt) / 0.5, 1.0), top - 0.045) if cab else (hw - 0.07, top - 0.02)
+        half = [(0, bot), (hw * 0.78, bot), (hw - 0.012, bot + 0.10), (hw, (bot + belt) * 0.5 + 0.02), (hw - 0.014, belt), (rw, ry), (rw * 0.6, top), (0, top + 0.014)]
+        rings.append([bm.verts.new((x, y, z)) for x, y in half] + [bm.verts.new((-x, y, z)) for x, y in half[6:0:-1]])
+    glass_side = {5, 7}; pillar = {6}; n = 14
+    for i, (a, b) in enumerate(zip(rings, rings[1:])):
+        for k in range(n):
+            f = bm.faces.new((a[k], a[(k + 1) % n], b[(k + 1) % n], b[k])); sg = k if k <= 6 else 13 - k
+            f.material_index = 1 if (sg == 4 and i in glass_side) or (sg in (5, 6) and i in (3, 8)) else (2 if sg == 0 or (sg == 1 and 0 < i < len(S) - 2) or (sg == 4 and i in pillar) else 0)
+    bm.faces.new(rings[0]); bm.faces.new(rings[-1][::-1]); bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    rows = {4: 0.75, 5: 0.55, 2: 0.5, 9: 0.55, 10: 0.75, 12: 0.5}      # belt, roof edge and sill, each side: kept as lines down the car
+    for ri, ring in enumerate(rings):
+        for k in range(n):
+            e = bm.edges.get((ring[k], ring[(k + 1) % n]))
+            if e and ri in (0, len(rings) - 1): e[cl] = 0.45          # the bumper faces stay faces
+        if ri < len(rings) - 1:
+            for k, cr in rows.items():
+                e = bm.edges.get((ring[k], rings[ri + 1][k]))
+                if e: e[cl] = cr
+    body = obj('body', bm, PAINT)
+    for nm in ('paint', 'glass', 'black'): body.data.materials.append(bpy.data.materials.get(nm) or bpy.data.materials.new(nm))
+    print('SLOTS before', np.bincount([f.material_index for f in body.data.polygons])); mod(body, 'SUBSURF', levels=3); print('SLOTS after subsurf', np.bincount([f.material_index for f in body.data.polygons]))
+    # wheel arches: cut them, then black the housings
+    R = 0.39; AX = [(1.31, 0.325), (-1.31, 0.325)]
+    for wz, wy in AX:
+        for sx in (-1, 1):
+            cb = bmesh.new(); bmesh.ops.create_cone(cb, cap_ends=True, segments=40, radius1=R, radius2=R, depth=0.7); bmesh.ops.transform(cb, matrix=Matrix.Translation((sx * 0.85, wy, wz)) @ Matrix.Rotation(math.pi / 2, 4, 'Y'), verts=cb.verts); c = obj('cut', cb)
+            m = body.modifiers.new('b', 'BOOLEAN'); m.operation = 'DIFFERENCE'; m.object = c; m.solver = 'EXACT'; act(body); bpy.ops.object.modifier_apply(modifier=m.name); bpy.data.objects.remove(c, do_unlink=True)
+    for f in body.data.polygons:
+        c = f.center
+        for wz, wy in AX:
+            d = math.hypot(c.y - wy, c.z - wz)
+            rad = Vector((0, c.y - wy, c.z - wz)).normalized()
+            if abs(c.x) > 0.45 and ((abs(d - R) < 0.012 and f.normal.dot(rad) < -0.6) or (d < R and abs(abs(c.x) - 0.5) < 0.012 and abs(f.normal.x) > 0.9)): f.material_index = 2
+    print('SLOTS after arches', np.bincount([f.material_index for f in body.data.polygons])); LOOKS[body.name] = [PAINT, GLASS, BLACK, BLACK]
+    # wheels
+    for wz, wy in AX:
+        for sx in (-1, 1):
+            T = lathe('tyre', [(-0.100, 0.215), (-0.108, 0.285), (-0.098, 0.318), (-0.07, 0.325), (0.07, 0.325), (0.098, 0.318), (0.108, 0.285), (0.100, 0.215)], RUB, (0, 0), 40)
+            rim = lathe('rim', [(0.092, 0.0), (0.094, 0.05), (0.07, 0.075), (0.066, 0.185), (0.09, 0.205), (0.102, 0.217), (0.085, 0.22), (-0.09, 0.22)], ALLOY, (0, 0), 40)
+            parts = [T, rim]
+            for q in range(5):
+                a = q * 2 * math.pi / 5; sp = box('spoke', (math.cos(a) * 0.125, math.sin(a) * 0.125, 0.078), (0.17, 0.045, 0.02), ALLOY, 0.008, 2); sp.data.transform(Matrix.Translation((math.cos(a) * 0.125, math.sin(a) * 0.125, 0)) @ Matrix.Rotation(a, 4, 'Z') @ Matrix.Translation((-math.cos(a) * 0.125, -math.sin(a) * 0.125, 0))); parts.append(sp)
+            hub = box('hub', (0, 0, -0.02), (0.30, 0.30, 0.10), BLACK, 0.05, 3); parts.append(hub)
+            for o in parts: o.data.transform(Matrix.Translation((sx * 0.79, wy, wz)) @ Matrix.Rotation(sx * math.pi / 2, 4, 'Y'))
+    # lamps, grille, plates, mirrors, handles
+    LAMP = [0.92, 0.92, 0.86, 0, 0, 0.08, 0]; TAIL = [0.55, 0.02, 0.015, 0, 0, 0.12, 0]; PLATE = [0.85, 0.85, 0.8, 0, 0, 0.5, 0]; bits = []
+    for sx in (-1, 1):
+        bits.append(box('head', (sx * 0.58, 0.69, 2.0), (0.38, 0.13, 0.22), LAMP, 0.05, 4, 1)); bits.append(box('tail', (sx * 0.67, 0.93, -2.0), (0.26, 0.2, 0.2), TAIL, 0.05, 4, 1))
+        bits.append(box('fog', (sx * 0.62, 0.36, 2.06), (0.16, 0.07, 0.1), LAMP, 0.02, 3)); bits.append(box('refl', (sx * 0.62, 0.42, -2.07), (0.2, 0.05, 0.1), TAIL, 0.015, 3))
+        mr = box('mirror', (sx * 0.985, 1.0, 0.78), (0.17, 0.11, 0.09), PAINT, 0.035, 4, 1); st = box('stalk', (sx * 0.9, 0.965, 0.8), (0.12, 0.03, 0.05), BLACK, 0.01, 2)
+        for hz in (0.3, -0.72): box('handle', (sx * 0.895, 0.87, hz), (0.02, 0.028, 0.15), ALLOY, 0.008, 3)
+    box('grille', (0, 0.5, 2.1), (0.95, 0.15, 0.1), BLACK, 0.03, 3); box('intake', (0, 0.33, 2.09), (1.1, 0.1, 0.1), BLACK, 0.03, 3)
+    box('plate_f', (0, 0.42, 2.148), (0.5, 0.11, 0.012), PLATE, 0.003, 2); box('plate_r', (0, 0.62, -2.135), (0.5, 0.11, 0.012), [0.85, 0.7, 0.1, 0, 0, 0.5, 0], 0.003, 2)
+    sweep('exhaust', [(0.45, 0.24, -1.7), (0.45, 0.23, -2.0), (0.45, 0.23, -2.13)], 0.03, ALLOY, 14)
+    for wz in (1.14, -0.255, -1.35):                         # shut lines, laid onto the body
+        ln = sweep('shut', [(0.95, 0.3 + 0.62 * t / 12, wz + (0.1 * (t / 12) ** 2 if wz > 1 else 0)) for t in range(13)], 0.004, BLACK, 6); mod(ln, 'MIRROR', use_axis=(True, False, False)); m = ln.modifiers.new('s', 'SHRINKWRAP'); m.target = body; m.offset = 0.0015; m.wrap_method = 'NEAREST_SURFACEPOINT'; act(ln); bpy.ops.object.modifier_apply(modifier=m.name)
+    save(name, 40, 0.25, 0.72)
 def pillow(): cushion('p', (0, 0, 0), (0.64, 0.19, 0.42), [1, 1, 1, 1, 6, 0.95, 0], 0.5, 0.016, 5.0, piping=False, n=30); save('pillow', 80, 0.08, 0.5)
 def duvet():                                             # falls over a 1.6 m bed and settles
     w = 1.6; m = box('mat', (0, 0.25, 0.0), (w, 0.50, 2.0), COAT, 0.05, 4); m['skip'] = 1; m.modifiers.new('c', 'COLLISION'); m.collision.thickness_outer = 0.012; m.collision.cloth_friction = 12
@@ -186,7 +256,7 @@ def duvet():                                             # falls over a 1.6 m be
     o = obj('duv', bm, [1, 1, 1, 1, 6, 0.95, 0]); c = o.modifiers.new('cl', 'CLOTH'); s = c.settings; s.quality = 7; s.mass = 0.5; s.tension_stiffness = 12; s.compression_stiffness = 8; s.bending_stiffness = 1.4; s.air_damping = 2; c.collision_settings.collision_quality = 3; c.collision_settings.use_self_collision = False; c.point_cache.frame_end = 60
     for fr in range(1, 61): sc.frame_set(fr)
     act(o); bpy.ops.object.modifier_apply(modifier='cl'); mod(o, 'SOLIDIFY', thickness=0.035, offset=1.0); mod(o, 'SMOOTH', factor=0.5, iterations=2); bumps(o, 0.007, 6); save('duvet', 80, 0.12, 0.35, 14000)
-for n, f in dict(hand=hand, nozzle=nozzle, axe=axe, sofa_wide=lambda: sofa(2.1, 'sofa_wide'), armchair=lambda: sofa(1.0, 'armchair'), pillow=pillow, duvet=duvet).items():
+for n, f in dict(hand=hand, nozzle=nozzle, axe=axe, sofa_wide=lambda: sofa(2.1, 'sofa_wide'), armchair=lambda: sofa(1.0, 'armchair'), pillow=pillow, duvet=duvet, car=car).items():
     if ONLY and n not in ONLY: continue
     wipe(); f()
     if True:                                             # contact sheet

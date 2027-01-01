@@ -13,6 +13,7 @@ var ground_mat: ShaderMaterial
 var _pit := Rect2()             # the footprint dug out for a cellar
 var home: House                 # the house this street is built round
 var _row := false               # it stands in a terrace: houses joined to it either side
+var _site := false              # it is a public building: a paved forecourt, no drive, no garden
 var _front := 0.0               # where its front wall and its front door are
 var _door_x := -0.5
 var truck_mat: ShaderMaterial
@@ -53,25 +54,40 @@ func build(wet: float, sd: int, half: Vector2, pit := Rect2()) -> void:
 		_solid(Vector3(-80, -1, -60), Vector3(80, 0, 60))
 	_front = half.y
 	if home:
+		_site = home.site
 		_row = home.plan.get("attached", false)
 		_front = home.origin.z + home.size.y
-		_door_x = home.origin.x + float(home.plan.openings[0][4])
+		_door_x = home.origin.x + (home.entrance().x if _site else float(home.plan.openings[0][4]))
 	var drive_x := 4.25 if half.x > 6.9 and half.y > 4.9 else 9.6
 	if _row: drive_x = 19.4   # no drives in a terrace: a lane past the end of the row
 	# ground is laid as strips so nothing overlaps
 	g.use(Color(0.13, 0.19, 0.07), 12, 1.0)
 	_ground(g, -60, 60, -50, -10.2)
-	for r in [[-60.0, drive_x - 1.9], [drive_x + 1.9, 60.0]]:
+	if _site:
+		# grass behind and beside; in front a paved forecourt the whole width of the plot
 		g.use(Color(0.13, 0.19, 0.07), 12, 1.0)
-		_ground(g, r[0], r[1], -10.2, 11.0)
-	g.use(Color(0.5, 0.49, 0.46), 10, 0.9)
-	_ground(g, drive_x - 1.9, drive_x + 1.9, (-10.2 if _row else half.y + 0.1), 12.9)
-	if not _row:
-		g.use(Color(0.13, 0.19, 0.07), 12, 1.0)
-		_ground(g, drive_x - 1.9, drive_x + 1.9, -10.2, half.y + 0.1)
+		_ground(g, -60.0, 60.0, -10.2, _front)
+		_ground(g, -60.0, -15.5, _front, 11.0)
+		_ground(g, 15.5, 60.0, _front, 11.0)
+		g.use(Color(0.47, 0.46, 0.44), 10, 0.9)
+		_ground(g, -15.5, 15.5, _front, 11.0)
+		for i in range(-10, 11): g.use(Color(0.3, 0.3, 0.29), 0, 1.0).slab(Vector3(i * 1.5 - 0.008, 0, _front + 0.2), Vector3(i * 1.5 + 0.008, 0.003, 11.0))
+		for k in 4: g.slab(Vector3(-15.5, 0, _front + 1.5 + k * 1.5 - 0.008), Vector3(15.5, 0.003, _front + 1.5 + k * 1.5 + 0.008))
+		drive_x = 100.0
+	else:
+		for r in [[-60.0, drive_x - 1.9], [drive_x + 1.9, 60.0]]:
+			g.use(Color(0.13, 0.19, 0.07), 12, 1.0)
+			_ground(g, r[0], r[1], -10.2, 11.0)
+		g.use(Color(0.5, 0.49, 0.46), 10, 0.9)
+		_ground(g, drive_x - 1.9, drive_x + 1.9, (-10.2 if _row else half.y + 0.1), 12.9)
+		if not _row:
+			g.use(Color(0.13, 0.19, 0.07), 12, 1.0)
+			_ground(g, drive_x - 1.9, drive_x + 1.9, -10.2, half.y + 0.1)
 	g.use(Color(0.52, 0.51, 0.48), 10, 0.9)
-	_ground(g, -60, drive_x - 1.9, 11.0, 12.9)
-	_ground(g, drive_x + 1.9, 60, 11.0, 12.9)
+	if _site: _ground(g, -60, 60, 11.0, 12.9)
+	else:
+		_ground(g, -60, drive_x - 1.9, 11.0, 12.9)
+		_ground(g, drive_x + 1.9, 60, 11.0, 12.9)
 	for x in range(-40, 41): g.use(Color(0.2, 0.2, 0.19), 0, 1.0).slab(Vector3(x * 1.5 - 0.01, 0, 11.0), Vector3(x * 1.5 + 0.01, 0.003, 12.9))
 	g.use(Color(0.55, 0.54, 0.5), 10, 0.9).slab(Vector3(-60, -0.15, 12.9), Vector3(60, 0.02, 13.1), 0.0)
 	g.use(Color(0.13, 0.13, 0.135), 11, 0.9)
@@ -87,7 +103,7 @@ func build(wet: float, sd: int, half: Vector2, pit := Rect2()) -> void:
 	var w := MeshBatch.new()
 	# the walk runs from the pavement to the front door, wherever this house has it
 	var walk_x := _door_x if home else (-0.5 if half.y > 4.9 else -2.0)
-	var steps := int(ceil((10.9 - (_front + 1.9)) / 0.68))
+	var steps := 0 if _site else int(ceil((10.9 - (_front + 1.9)) / 0.68))
 	for i in steps: w.use(Color(0.5, 0.48, 0.44), 10, 0.9).box(Vector3(walk_x, 0.012, _front + 2.1 + i * 0.68), Vector3(1.25, 0.05, 0.6), 0.015)
 	_yard(w, rng, half, drive_x)
 	_neighbours(w, rng)
@@ -131,14 +147,16 @@ func _tree(b: MeshBatch, p: Vector3, h: float, rng: RandomNumberGenerator, solid
 
 
 func _yard(b: MeshBatch, rng: RandomNumberGenerator, half: Vector2, drive_x: float) -> void:
-	_tree(b, Vector3(-9.4, 0, 8.6), 6.8, rng)
-	_tree(b, Vector3(-13.5, 0, -6.5 if not _row else -10.5), 8.2, rng)
-	_tree(b, Vector3(12.8, 0, -8.4 if not _row else -11.0), 7.4, rng)
+	if _site: _forecourt(b, rng, half)
+	else:
+		_tree(b, Vector3(-9.4, 0, 8.6), 6.8, rng)
+		_tree(b, Vector3(-13.5, 0, -6.5 if not _row else -10.5), 8.2, rng)
+		_tree(b, Vector3(12.8, 0, -8.4 if not _row else -11.0), 7.4, rng)
 	_tree(b, Vector3(1.5, 0, -14.0), 8.5, rng)
 	# foundation shrubs
 	for i in 9:
 		var x := -half.x + 0.5 + i * 0.62
-		if absf(x - _door_x) < 1.6 or x > drive_x - 2.2 or x > half.x - 0.4: continue
+		if _site or absf(x - _door_x) < 1.6 or x > drive_x - 2.2 or x > half.x - 0.4: continue
 		var s := rng.randf_range(0.28, 0.42)
 		b.use(Color(0.1, 0.2, 0.07), 17, 1.0).ball(Vector3(x, s * 0.8, _front + 0.75), Vector3(s, s, s), 12, 8)
 	# side and back fence
@@ -165,13 +183,15 @@ func _yard(b: MeshBatch, rng: RandomNumberGenerator, half: Vector2, drive_x: flo
 	_solid(Vector3(bx0, 0, -14.7), Vector3(bx1, 1.8, -14.5))
 	# mailbox and bins
 	var mx := drive_x - 2.5
-	b.use(Color(0.4, 0.31, 0.21), 7, 0.9).box(Vector3(mx, 0.5, 10.7), Vector3(0.09, 1.0, 0.09), 0.006)
-	b.use(Color(0.08, 0.1, 0.13), 0, 0.35, 0.5).box(Vector3(mx, 1.1, 10.7), Vector3(0.2, 0.22, 0.46), 0.05)
-	b.use(Color(0.5, 0.05, 0.03), 0, 0.4).box(Vector3(mx + 0.12, 1.2, 10.75), Vector3(0.012, 0.18, 0.06), 0.002)
+	if not _site:
+		b.use(Color(0.4, 0.31, 0.21), 7, 0.9).box(Vector3(mx, 0.5, 10.7), Vector3(0.09, 1.0, 0.09), 0.006)
+		b.use(Color(0.08, 0.1, 0.13), 0, 0.35, 0.5).box(Vector3(mx, 1.1, 10.7), Vector3(0.2, 0.22, 0.46), 0.05)
+		b.use(Color(0.5, 0.05, 0.03), 0, 0.4).box(Vector3(mx + 0.12, 1.2, 10.75), Vector3(0.012, 0.18, 0.06), 0.002)
 	for i in 2:
 		# beside the house; in a terrace there is no beside, so out the back by the fence
 		var at := Vector3(half.x + 0.8, 0, 2.6 + i * 0.8)
 		if _row: at = Vector3(-half.x + 0.6, 0, home.origin.z - 3.2 - i * 0.8)
+		if _site: at = Vector3(-half.x + 2.6 + i * 0.8, 0, home.origin.z - 3.0)
 		b.use([Color(0.05, 0.16, 0.08), Color(0.05, 0.1, 0.22)][i], 0, 0.5).box(at + Vector3(0, 0.5, 0), Vector3(0.6, 0.95, 0.62), 0.04)
 		b.box(at + Vector3(0, 1.0, 0), Vector3(0.66, 0.07, 0.7), 0.025)
 		_solid(at + Vector3(-0.3, 0, -0.3), at + Vector3(0.3, 1.0, 0.3))
@@ -193,6 +213,41 @@ func _yard(b: MeshBatch, rng: RandomNumberGenerator, half: Vector2, drive_x: flo
 				var p := Vector3(lerpf(seg[0], seg[1], u), 7.9 - 0.7 * (1.0 - pow(2.0 * u - 1.0, 2.0)), 24.4 + z)
 				b.tube(last, p, 0.012, 0.012, 4, false)
 				last = p
+
+
+## In front of a public building: bollards along the kerb so nothing drives
+## up to the doors, benches, a cycle stand, two trees in grilles, bins.
+func _forecourt(b: MeshBatch, rng: RandomNumberGenerator, half: Vector2) -> void:
+	for i in range(-7, 8):
+		var x := i * 2.0
+		if absf(x - _door_x) < 1.2: continue     # the way in from the street is left open, and wider than a bollard gap
+		b.use(Color(0.12, 0.13, 0.14), 0, 0.45, 0.6).cyl(Vector3(x, 0.45, 10.6), 0.07, 0.9, 12, 0.05)
+		b.use(Color(0.85, 0.85, 0.82), 15, 0.3).cyl(Vector3(x, 0.78, 10.6), 0.072, 0.08, 12)
+		_solid(Vector3(x - 0.07, 0, 10.53), Vector3(x + 0.07, 0.9, 10.67))
+	for sx in [-1.0, 1.0]:
+		var bx: float = clampf(_door_x + sx * 5.5, -12.5, 12.5)
+		# bench, facing the street
+		b.use(Color(0.2, 0.21, 0.23), 0, 0.45, 0.7)
+		for e in [-0.75, 0.75]: b.box(Vector3(bx + e, 0.2, _front + 1.0), Vector3(0.06, 0.4, 0.42), 0.006)
+		for i in 4: b.use(Color(0.5, 0.34, 0.18), 7, 0.5).box(Vector3(bx, 0.43, _front + 0.835 + i * 0.11), Vector3(1.8, 0.04, 0.095), 0.008)
+		b.box(Vector3(bx, 0.72, _front + 0.78), Vector3(1.8, 0.28, 0.04), 0.008)
+		_solid(Vector3(bx - 0.9, 0, _front + 0.76), Vector3(bx + 0.9, 0.5, _front + 1.22))
+		# a tree in a grille
+		var tp := Vector3(clampf(_door_x + sx * 9.5, -13.5, 13.5), 0, _front + 3.6)
+		b.use(Color(0.16, 0.16, 0.17), 0, 0.5, 0.6).box(tp + Vector3(0, 0.012, 0), Vector3(1.3, 0.024, 1.3), 0.004)
+		_tree(b, tp, rng.randf_range(5.2, 6.4), rng)
+	# cycle stand and a litter bin
+	var cx := clampf(_door_x - 3.2, -12.0, 12.0)
+	b.use(Color(0.6, 0.62, 0.64), 0, 0.3, 0.9)
+	for i in 4:
+		var x := cx - 0.9 + i * 0.6
+		b.tube(Vector3(x, 0.0, _front + 2.4), Vector3(x, 0.75, _front + 2.4), 0.022, 0.022, 8)
+		b.tube(Vector3(x, 0.0, _front + 3.1), Vector3(x, 0.75, _front + 3.1), 0.022, 0.022, 8)
+		b.tube(Vector3(x, 0.75, _front + 2.4), Vector3(x, 0.75, _front + 3.1), 0.022, 0.022, 8)
+	var lb := Vector3(clampf(_door_x + 3.0, -12.0, 12.0), 0, _front + 0.9)
+	b.use(Color(0.1, 0.11, 0.12), 0, 0.5, 0.4).cyl(lb + Vector3(0, 0.45, 0), 0.24, 0.9, 16)
+	b.use(Color(0.03, 0.03, 0.03), 0, 0.8).cyl(lb + Vector3(0, 0.905, 0), 0.19, 0.01, 16)
+	_solid(lb + Vector3(-0.24, 0, -0.24), lb + Vector3(0.24, 0.9, 0.24))
 
 
 ## The rest of the terrace: two houses joined on either side, the same height
@@ -385,7 +440,10 @@ func _grass(rng: RandomNumberGenerator, half: Vector2, drive_x: float, walk_x: f
 	var pts: Array[Transform3D] = []
 	for i in 9000:
 		var p := Vector3(rng.randf_range(-15.4, 15.4), 0, rng.randf_range(-13.0, 10.95))
-		if absf(p.x) < half.x + 0.25 and absf(p.z) < half.y + 0.3: continue
+		if _site:
+			if p.z > _front - 0.1 and absf(p.x) < 15.5: continue
+			if absf(p.x) < half.x + 0.25 and p.z > home.origin.z - 0.3: continue
+		elif absf(p.x) < half.x + 0.25 and absf(p.z) < half.y + 0.3: continue
 		if absf(p.x - drive_x) < 2.0 and p.z > half.y: continue
 		if absf(p.x - walk_x) < (1.45 if p.z < half.y + 2.0 else 0.7) and p.z > half.y: continue
 		pts.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.7, 1.5)), p))
@@ -548,10 +606,10 @@ func _people() -> void:
 	_add_figure("fire", pump_pos + Vector3(-0.55, -1.05, -0.35), pump_pos + Vector3(0, 0, 3), "pump", 1)
 	_add_figure("medic", triage_pos + Vector3(1.7, 0, -0.6), triage_pos + Vector3(-3, 0, -6), "cross", 2)
 	_add_figure("medic", triage_pos + Vector3(-1.75, 0, 0.3), triage_pos + Vector3(-1, 0, -9), "idle", 5)
-	_add_figure("civ", Vector3(-9.0, 0, 22.4), Vector3(0, 0, 0), "cross", 7)
-	_add_figure("civ", Vector3(-9.9, 0, 22.2), Vector3(0, 0, 0), "idle", 8)
-	_add_figure("civ", Vector3(4.8, 0, 22.5), Vector3(0, 0, 0), "idle", 11)
-	_add_figure("civ", Vector3(5.5, 0, 22.3), Vector3(0, 0, 0), "idle", 12, true)
+	_add_figure("out", Vector3(-9.0, 0, 22.4), Vector3(0, 0, 0), "cross", 7)
+	_add_figure("out", Vector3(-9.9, 0, 22.2), Vector3(0, 0, 0), "idle", 8)
+	_add_figure("out", Vector3(4.8, 0, 22.5), Vector3(0, 0, 0), "idle", 11)
+	_add_figure("out", Vector3(5.6, 0, 22.3), Vector3(0, 0, 0), "idle", 12)
 
 
 func _process(dt: float) -> void:

@@ -10,6 +10,7 @@ var gone := false
 var _t := 0.0
 var _hiss := 0.0
 var mesh: MeshInstance3D
+var oxygen := false      ## a medical oxygen cylinder: taller, and what it lets go feeds the fire
 
 
 func setup(s: FireSim, sound: Sfx, p: Vector3) -> void:
@@ -17,6 +18,14 @@ func setup(s: FireSim, sound: Sfx, p: Vector3) -> void:
 	sfx = sound
 	position = p
 	var b := MeshBatch.new()
+	if oxygen:
+		b.use(Color(0.08, 0.09, 0.1), 0, 0.4, 0.5).cyl(Vector3(0, 0.66, 0), 0.115, 1.28, 18)
+		b.use(Color(0.9, 0.9, 0.88), 0, 0.4, 0.3).cyl(Vector3(0, 1.35, 0), 0.115, 0.1, 18, 0.04)
+		b.use(Color(0.6, 0.5, 0.2), 0, 0.35, 0.8).cyl(Vector3(0, 1.44, 0), 0.03, 0.1, 10)
+		b.cyl(Vector3(0, 1.5, 0), 0.05, 0.025, 10)
+		mesh = b.instance(Looks.surf)
+		add_child(mesh)
+		return
 	b.use(Color(0.78, 0.78, 0.76), 0, 0.3, 0.1)
 	b.cyl(Vector3(0, 0.27, 0), 0.155, 0.3, 20)
 	b.ball(Vector3(0, 0.42, 0), Vector3(0.155, 0.09, 0.155), 18, 8)
@@ -45,6 +54,7 @@ func _process(dt: float) -> void:
 		gone = true
 		mesh.visible = false
 		sim.deposit(global_position + Vector3(0, 0.6, 0), 0.25, 2.6, 0.0, 0.0, 700.0, 6.0)
+		if oxygen: sim.deposit(global_position + Vector3(0, 1.0, 0), 1.5, 3.2, 0.0, 0.0, 260.0)
 		sfx.play_at("boom", global_position, 4.0)
 		sfx.deafen(0.9)
 		burst.emit(global_position)

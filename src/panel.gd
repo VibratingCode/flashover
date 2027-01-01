@@ -614,7 +614,14 @@ func _vol(v: float) -> String:
 
 # ------------------------------------------------------------------ the call board
 
-const PLANS := {"bungalow": "Bungalow", "two_storey": "Two storeys", "terrace": "Terrace, three floors", "cellar": "House over a cellar"}
+const PLANS := {"bungalow": "Bungalow", "two_storey": "Two storeys", "terrace": "Terrace, three floors", "cellar": "House over a cellar",
+	"school": "Primary school, two floors", "hospital": "Cottage hospital", "arcade": "Shopping arcade"}
+const COUNT := ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"]
+
+
+## What kind of place a call is, in a few words.
+static func place_of(m: Dictionary) -> String:
+	return m.get("where", PLANS.get(m.get("plan", ""), "House fire"))
 const JOBS := {"both": "Get them out, then put it out", "fire": "Nobody inside. Save the building", "rescue": "A loss. Get everyone out"}
 const JOBS_SHORT := {"both": "Rescue and fire", "fire": "Fire only", "rescue": "Rescue only"}
 
@@ -624,18 +631,23 @@ func menu(missions: Array, best: Dictionary, vol: float) -> void:
 	_split(640.0)
 	var d: Dictionary = g.dept if g else Dept.fresh()
 	var group := -1
-	for i in missions.size():
+	# the board reads in the order a company grows into the calls, whatever order they were written in
+	var order: Array = range(missions.size())
+	var grp_of := func(k: int) -> int: return 3 if missions[k].get("random", false) else int(missions[k].get("era", 0))
+	order.sort_custom(func(p: int, q: int) -> bool: return grp_of.call(p) * 1000 + p < grp_of.call(q) * 1000 + q)
+	for at in order.size():
+		var i: int = order[at]
 		var m: Dictionary = missions[i]
-		var grp: int = 3 if m.get("random", false) else int(m.get("era", 0))
+		var grp: int = grp_of.call(i)
 		if grp != group:
 			group = grp
-			_section(["House fires", "Career department", "Regional fire and rescue", "Any house, any night"][grp],
+			_section(["Volunteer company", "Career department", "Regional fire and rescue", "Any house, any night"][grp],
 					"" if grp == 0 or grp == 3 or Dept.era_of(d) >= grp else "charter needed")
 		var why: Array = Dept.missing(d, m)
 		var s := float(best.get(m.id, 0))
-		var line: String = "Different every time" if m.get("random", false) else "%s  ·  %s" % [PLANS.get(m.plan, m.plan), JOBS_SHORT.get(m.get("goal", "both"), "")]
+		var line: String = "Different every time" if m.get("random", false) else "%s  ·  %s" % [place_of(m), JOBS_SHORT.get(m.get("goal", "both"), "")]
 		_item("call%d" % i, "m%d" % i, m.name, line, "locked" if not why.is_empty() else ("best %d" % int(s) if s > 0 else ""),
-				AMBER if not why.is_empty() else LIME, _call_detail.bind(i, m, s, why), {num = "%02d" % (i + 1), two_step = true, dim = not why.is_empty()})
+				AMBER if not why.is_empty() else LIME, _call_detail.bind(i, m, s, why, at + 1), {num = "%02d" % (at + 1), two_step = true, dim = not why.is_empty()})
 	var r := _row(12)
 	for q in [["The station", "dept"], ["Accessibility" if vr else "Options", "access" if vr else "opts"], ["Sound  " + _vol(vol), "vol"], ["Controls", "help"], ["Quit", "quit"]]:
 		var b := button(r, q[0], q[1])
@@ -644,9 +656,10 @@ func menu(missions: Array, best: Dictionary, vol: float) -> void:
 	_finish()
 
 
-func _call_detail(i: int, m: Dictionary, best: float, why: Array) -> void:
+func _call_detail(i: int, m: Dictionary, best: float, why: Array, num := -1) -> void:
+	if num < 0: num = i + 1
 	if m.get("random", false):
-		caps(detail, "Call %02d" % (i + 1))
+		caps(detail, "Call %02d" % num)
 		head(detail, m.name, 46)
 		label(detail, m.tag, 24, SOFT, true)
 		_rule(detail)
@@ -655,7 +668,7 @@ func _call_detail(i: int, m: Dictionary, best: float, why: Array) -> void:
 		button(detail, "Respond", "m%d" % i, true)
 		return
 	var goal: String = m.get("goal", "both")
-	caps(detail, "Call %02d  ·  %s" % [i + 1, PLANS.get(m.plan, m.plan)])
+	caps(detail, "Call %02d  ·  %s" % [num, place_of(m)])
 	head(detail, m.name, 46)
 	label(detail, m.tag, 24, SOFT, true)
 	_rule(detail)
@@ -664,11 +677,11 @@ func _call_detail(i: int, m: Dictionary, best: float, why: Array) -> void:
 	var tier := float(m.get("tier", 1.0))
 	var jr := _row(18, detail)
 	caps(jr, "Your job", DIM, 14).custom_minimum_size.x = 104
-	label(jr, JOBS.get(goal, "") + ".", 22, AMBER)
+	label(jr, m.get("job", JOBS.get(goal, "")) + ".", 22, AMBER)
 	_facts(detail, [
-		["Inside", "Nobody reported" if n == 0 else ("One person" if n == 1 else "%s people" % ["", "", "Two", "Three", "Four"][mini(n, 4)])],
+		["In the road" if m.get("outdoors", false) else "Inside", "Nobody reported" if n == 0 else ("One person" if n == 1 else "%s people" % COUNT[mini(n, 9)])],
 		["Clock", "None" if lim <= 0.0 else "%d min %02d" % [int(lim) / 60, int(lim) % 60], INK if lim <= 0.0 else AMBER],
-		["Front door", "Locked" if m.get("locked", false) else "Open"],
+		["Traffic", "Stopped both ways"] if m.get("outdoors", false) and m.has("where") and m.where == "Road collision" else ["Front door", "Locked" if m.get("locked", false) else "Open"],
 		["Night", "Rain" if m.get("rain", false) else "Dry"],
 		["Pays", "Standard" if tier <= 1.0 else "%.1f times a house fire" % tier, INK if tier <= 1.0 else LIME],
 		["Best", "%d" % int(best) if best > 0 else "Not yet run", LIME if best > 0 else DIM],
@@ -692,7 +705,7 @@ func brief(m: Dictionary, ready_now: bool) -> void:
 	left.add_theme_constant_override("separation", 14)
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(left)
-	caps(left, "Engine four, respond  ·  %s" % PLANS.get(m.get("plan", ""), "house fire"), LIME, 16)
+	caps(left, "Engine four, respond  ·  %s" % place_of(m), LIME, 16)
 	head(left, m.name, 56)
 	label(left, m.brief, 26, INK, true)
 	_rule(left)
@@ -701,6 +714,7 @@ func brief(m: Dictionary, ready_now: bool) -> void:
 		"fire": "Nobody is inside. Save the building.",
 		"rescue": "The building is a loss. Get everyone out, then get out yourself.",
 	}.get(m.get("goal", "both"), "Get everyone out, then put it out.")
+	if m.has("job"): job = str(m.job) + "."
 	if float(m.get("limit", 0.0)) > 0.0:
 		job += "  You have %d minutes %02d seconds." % [int(m.limit) / 60, int(m.limit) % 60]
 	label(left, job, 27, AMBER, true)
@@ -708,8 +722,8 @@ func brief(m: Dictionary, ready_now: bool) -> void:
 		var n: int = m.people.size()
 		_rule(left)
 		_facts(left, [
-			["Inside", "Nobody reported" if n == 0 else ("One person" if n == 1 else "%s people" % ["", "", "Two", "Three", "Four"][mini(n, 4)])],
-			["Front door", "Locked" if m.get("locked", false) else "Open"],
+			["In the road" if m.get("outdoors", false) else "Inside", "Nobody reported" if n == 0 else ("One person" if n == 1 else "%s people" % COUNT[mini(n, 9)])],
+			["Traffic", "Stopped both ways"] if m.get("outdoors", false) and m.has("where") and m.where == "Road collision" else ["Front door", "Locked" if m.get("locked", false) else "Open"],
 			["Night", "Rain" if m.get("rain", false) else "Dry"],
 			["Pays", "Standard" if float(m.get("tier", 1.0)) <= 1.0 else "%.1f times a house fire" % float(m.tier)],
 		])
@@ -770,15 +784,19 @@ func brief(m: Dictionary, ready_now: bool) -> void:
 ## What you are turning out with, in the words of the pump operator.
 func _engine() -> Array:
 	var out: Array = []
-	out.append(["Crew", "You and two firefighters" if g.owns("crew") else "You and one firefighter", INK])
-	out.append(["Water", "%s litres on board, hydrant on the street" % _money(3000 if g.owns("pump") else 1900), INK])
-	out.append(["Air", "%s litre set" % _money(3600 if g.owns("long") else (2400 if g.owns("bottle") else 1800)), INK])
-	out.append(["Camera", "Thermal camera, on 3" if g.owns("tic") else "None. Search by touch, and listen.", INK if g.owns("tic") else AMBER])
-	if g.owns("remote"): out.append(["Monitor", "3,800 litres a minute, laid from the radio", INK])
-	elif g.owns("deck"): out.append(["Deck gun", "1,900 litres a minute, laid from the radio", INK])
-	if g.owns("cafs"): out.append(["Foam", "Compressed-air foam, 8,000 litres, on the radio", INK])
-	elif g.owns("foam"): out.append(["Foam", "4,000 litres, on the radio", INK])
-	if g.owns("drone"): out.append(["Drone", "Overhead, reporting as it changes", INK])
+	var k: Dictionary = g.kit
+	out.append(["Crew", "You and two firefighters" if k.crew > 1.5 else "You and one firefighter", INK])
+	out.append(["Water", "%s litres on board, %d bar at the pump" % [_money(int(k.tank)), int(k.pump)], INK])
+	out.append(["Line", "%d metres of %s" % [int(k.hose), "65 mm" if k.big_line > 0.0 else "45 mm"], INK])
+	out.append(["Air", "%s litre set" % _money(int(k.air)), INK])
+	out.append(["Camera", ("High-resolution thermal camera, on 3" if k.tic > 1.5 else "Thermal camera, on 3") if k.tic > 0.0 else "None. Search by touch, and listen.", INK if k.tic > 0.0 else AMBER])
+	if k.gun > 1.5: out.append(["Monitor", "%s litres a minute, laid from the radio" % _money(int(3800.0 * k.gun_flow)), INK])
+	elif k.gun > 0.0: out.append(["Deck gun", "%s litres a minute, laid from the radio" % _money(int(1900.0 * k.gun_flow)), INK])
+	if k.foam > 0.0: out.append(["Foam", "%s%s litres, on the radio" % ["Compressed-air foam, " if k.foam_rich > 1.0 else "", _money(int(k.foam))], INK])
+	if k.ladder > 1.5: out.append(["Ladders", "Aerial and ground ladders, raised on the radio", INK])
+	elif k.ladder > 0.0: out.append(["Ladders", "Ground ladders, pitched on the radio", INK])
+	if k.rit > 0.0: out.append(["Mayday", "The crew will come for you %s" % ("twice" if k.rit > 1.5 else "once"), INK])
+	if k.drone > 0.0: out.append(["Drone", "Overhead, reporting as it changes", INK])
 	return out
 
 
@@ -799,14 +817,28 @@ func station(d: Dictionary, _money_text: String) -> void:
 	var nxt: Array = Dept.to_next(xp)
 	caps(top, "%d %s  ·  %s" % [int(d.shifts), "call" if int(d.shifts) == 1 else "calls", ("%s experience to %s" % [_money(int(nxt[0])), Dept.RANKS[Dept.rank_of(xp) + 1][1]]) if int(nxt[0]) > 0 else "top rank"], SOFT, 15).size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_split(640.0)
-	for e in 3:
-		_section(Dept.ERAS[e].name, "yours" if e == era else ("behind you" if e < era else "charter needed"))
-		for u in Dept.kit():
-			if int(u.era) != e: continue
+	# By what it is for, and inside that by what the department can reach:
+	# this era's list first, then what is already on the engine, then what a
+	# charter would open.
+	var all := Dept.kit()
+	for c: Array in Dept.CATS:
+		var mine: Array = all.filter(func(u): return str(u.get("cat", "")) == c[0])
+		if mine.is_empty(): continue
+		var have := 0
+		for u: Dictionary in mine: if u.id in d.owned: have += 1
+		_section(c[1], "%d of %d" % [have, mine.size()])
+		mine.sort_custom(func(a, b):
+			var la := int(a.era) > era
+			var lb := int(b.era) > era
+			if la != lb: return lb
+			if int(a.era) != int(b.era): return int(a.era) < int(b.era)
+			return int(a.cost) < int(b.cost))
+		for u: Dictionary in mine:
 			var owned: bool = u.id in d.owned
 			var why := _cannot(u, d)
-			var tag: String = "owned" if owned else ("$" + _money(int(u.cost)))
-			_item("kit_" + u.id, "", u.name, u.what, tag, LIME if owned else (INK if why.is_empty() else AMBER), _kit_detail.bind(u, d), {dim = not owned and not why.is_empty() and int(u.era) > era})
+			var later := int(u.era) > era
+			var tag: String = "owned" if owned else (Dept.ERAS[int(u.era)].short if later else "$" + _money(int(u.cost)))
+			_item("kit_" + u.id, "", u.name, u.what, tag, LIME if owned else (DIM if later else (INK if why.is_empty() else AMBER)), _kit_detail.bind(u, d), {dim = later})
 	var r := _row()
 	button(r, "Back to the call board", "menu").custom_minimum_size.x = 640
 	back_id = "menu"
@@ -826,7 +858,9 @@ func _cannot(u: Dictionary, d: Dictionary) -> Array:
 func _kit_detail(u: Dictionary, d: Dictionary) -> void:
 	var owned: bool = u.id in d.owned
 	var why := _cannot(u, d)
-	caps(detail, ("Charter" if u.has("charter") else "Equipment") + "  ·  " + Dept.ERAS[int(u.era)].name)
+	var cat := "Equipment"
+	for c: Array in Dept.CATS: if c[0] == str(u.get("cat", "")): cat = c[1]
+	caps(detail, ("Charter" if u.has("charter") else cat) + "  ·  " + Dept.ERAS[int(u.era)].name)
 	head(detail, u.name, 40)
 	var pr := _row(14, detail)
 	head(pr, "$" + _money(int(u.cost)), 30, LIME if owned or why.is_empty() else AMBER)
@@ -886,13 +920,14 @@ func access(quick: bool, hand: int, smooth: bool) -> void:
 	], "B or Y crouches and stands you up, so you can play the whole game sitting down.")
 
 
-func options(quality: int, full: bool, big: bool, look: float, fps: bool, relaxed := false, hud_right := false, edges := 1) -> void:
+func options(quality: int, full: bool, big: bool, look: float, fps: bool, relaxed := false, hud_right := false, edges := 1, hud_style := 0) -> void:
 	_settings("Options", "options", [
 		["Graphics", "o_quality", ["handheld", "balanced", "high"], quality, "Handheld draws fewer pixels and thinner smoke, for the ROG Ally and laptops without a graphics card."],
 		["Outlines", "o_edges", ["off", "fine", "bold"], edges, "A drawn edge on frames, steps, furniture and tools, so shapes read at a glance and in the dark. Smoke hides it as it hides the thing."],
 		["Screen", "o_full", ["window", "full"], int(full), "Full screen or a window. F11 switches too."],
 		["Text", "o_text", ["normal", "large"], int(big), "The size of the gauges, the radio captions and the prompts while you are on a call."],
-		["Instruments", "o_side", ["left", "right"], int(hud_right), "Which corner the gauges, the mask lights and the radio list sit in."],
+		["Display", "o_hud", ["helmet cam", "instruments"], hud_style, "Helmet cam stamps your readings on the picture as tags, the way a body camera does. Instruments is the gauge cluster with the cylinder dial."],
+		["Display side", "o_side", ["left", "right"], int(hud_right), "Which corner the readings sit in. The mask lights and the radio list take the other."],
 		["Stick look", "o_look", ["slow", "normal", "fast"], 0 if look < 0.9 else (2 if look > 1.2 else 1), "How fast the right stick turns you."],
 		["Frame rate", "o_fps", ["hidden", "shown"], int(fps), "A counter in the top left corner."],
 		["Realism", "o_real", ["full", "relaxed"], int(relaxed), "Full gives you real nozzle reaction, air use and heat. Relaxed steadies the nozzle and is kinder to you."],
@@ -904,13 +939,13 @@ func help(quick := false, gamepad := false) -> void:
 	caps(box, "Headset controllers" if vr else ("Gamepad" if gamepad else "Keyboard and mouse"), LIME, 16)
 	var rows := [["Left stick", "Walk. Click the stick to hurry."], ["Right stick", "Turn"], ["B or Y", "Crouch, press again to stand. Or crouch for real: the air is cooler down low."], ["Grip", "Grab the nozzle, the axe (right hip), the thermal camera (left hip), a door or a person. One squeeze opens or shuts a door."],
 		["Trigger", "Open the nozzle. Hold the barrel with the other hand to steady it."], ["A or X", "Nozzle: tap to snap straight, hold to turn the spray click by click. Empty hand: helmet lamp."], ["Swing the axe", "Force locked doors, take out windows."], ["Menu button", "Pause"]] if vr else [
-		["W A S D, Shift", "Walk, hurry"], ["Ctrl or C", "Crawl. Cleaner, cooler air is near the floor."], ["Left mouse", "Open the nozzle, or swing the axe"], ["Mouse wheel, Q R", "Open or close the spray, 64 settings"], ["Right mouse", "Snap: straight stream, or back to your fog setting"], ["1  2  3", "Nozzle, axe, thermal camera"], ["G", "Put the line down. It stays where you leave it; E or 1 picks it up."], ["Tab", "Radio: orders to your crew and the pump, and the deck gun and foam once the engine carries them"], ["E", "Doors, lift or set down a person. Hold for hydrant, air, gas, fan."], ["F", "Helmet lamp"], ["F12", "Take a picture. With Shift, without the gauges. They are kept in Pictures, in a Flashover folder."], ["Esc", "Pause"]]
+		["W A S D, Shift", "Walk, hurry"], ["Ctrl or C", "Crawl. Cleaner, cooler air is near the floor."], ["Left mouse", "Open the nozzle, or swing the axe"], ["Mouse wheel, Q R", "Open or close the spray, 64 settings"], ["Right mouse", "Snap: straight stream, or back to your fog setting"], ["1  2  3", "Nozzle, axe, thermal camera"], ["G", "Put the line down. It stays where you leave it; E or 1 picks it up."], ["H", "Haul the slack in: the line takes the shortest way back to the pump. The gauges show how much hose is out."], ["Space, then one key", "Radio. Tap Space for the order card, then the order's key. They are all round W A S D and never change: 1 2 3 4 for the crew, Q and R for pump pressure, E X F for the gun and the foam, V for a ladder to the window you are looking at. Tab opens it too."], ["E", "Doors, lift or set down a person, on and off a ladder (W and S climb it). Hold for hydrant, air, gas, fan."], ["F", "Helmet lamp"], ["F12", "Take a picture. With Shift, without the gauges. They are kept in Pictures, in a Flashover folder."], ["Esc", "Pause"]]
 	if gamepad and not vr:
 		rows = [["Left stick", "Walk. Click it to hurry."], ["Right stick", "Look and aim"], ["RT", "Open the nozzle, or swing the axe. Hold to keep swinging."], ["LT", "Opens the spray as far as you squeeze it, and springs back."],
 			["D-pad up/down", "Open or close the spray one click, 64 settings. Hold to sweep."],
 			["X", "Snap: straight stream, or back to your fog setting."],
 			["LB  RB", "Swap tools. D-pad left/right: axe, thermal camera."],
-			["Click right stick", "Radio: orders to your crew and the pump, and the deck gun and foam once the engine carries them."], ["A", "Doors, lift or set down a person. Hold for hydrant, air, gas, fan."], ["B", "Crouch and stand up. Cleaner, cooler air is near the floor."], ["Y", "Helmet lamp"], ["View", "Put the line down. A or D-pad up picks it up."], ["Menu", "Pause"]]
+			["Click right stick, then one button", "Radio. The order card comes up; each order is one button and never changes: the D-pad for the crew, X and B for pump pressure, Y A LB for the gun and the foam, RB for a ladder to the window you are looking at."], ["A", "Doors, lift or set down a person, on and off a ladder. Hold for hydrant, air, gas, fan."], ["B", "Crouch and stand up. Cleaner, cooler air is near the floor."], ["Y", "Helmet lamp"], ["View", "Tap to put the line down; A or D-pad up picks it up. Hold to haul the slack in, so the line takes the shortest way back to the pump."], ["Menu", "Pause"]]
 	if vr and quick:
 		rows[1] = ["Right stick", "Left or right turns. Flick up or down to swap tools: hose, axe, camera, hands."]
 		rows[3] = ["Grip", "Use what you are looking at: doors, people, valves. Squeeze once, no holding."]

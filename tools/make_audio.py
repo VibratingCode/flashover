@@ -272,6 +272,19 @@ def body():
         x += band(noise(d), 200, 1400, 2) * env(d, 0.001, 0.02) * 0.3
         out("gear%d" % i, fade(x, 0.0004, 0.1), 0.5)
 
+    # A charged line hauled across a floor: wet canvas scraping, two heaves of
+    # it, and a brass coupling knocking as it comes round a door frame.
+    d = 1.15
+    q = t(d)
+    heave = np.clip(np.sin(np.pi * q / 0.62), 0, None) ** 1.6 * (q < 0.62) + np.clip(np.sin(np.pi * (q - 0.5) / 0.6), 0, None) ** 1.8 * 0.8
+    x = band(pink(d), 180, 2400, 2) * heave * (0.75 + 0.25 * wobble(d, 23.0, 1.0))
+    x += band(noise(d), 2400, 7000, 2) * heave ** 2 * 0.22
+    x += band(brown(d), 40, 160, 2) * heave * 0.5
+    for at, f in ((0.31, 640.0), (0.86, 520.0)):
+        k = (sine(f, 0.12) + sine(f * 2.76, 0.12) * 0.4) * env(0.12, 0.0005, 0.035) + thud(120, 0.025, 0.12) * 0.6
+        mix(x, k, at, 0.5)
+    out("hose_drag", fade(x, 0.02, 0.2), 0.5)
+
     out("reg_click", fade(band(noise(0.05), 1200, 6500, 2) * env(0.05, 0.0002, 0.004), 0.0002, 0.02), 0.5)
 
 

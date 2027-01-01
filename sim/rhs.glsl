@@ -16,3 +16,4 @@ void main() {
 	float d = (hx - v.x) / HS.x + (hy - v.y) / HS.y + (hz - v.z) / HS.z - imageLoad(DIVT, c).r;
 	imageStore(RHS, c, vec4(d));
 }
+

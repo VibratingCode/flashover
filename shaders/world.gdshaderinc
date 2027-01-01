@@ -18,7 +18,8 @@ global uniform float fx_level;      // 0 headset and handheld, 1 balanced, 2 hig
 global uniform vec4 seat_a;         // the two strongest fires: xyz, w strength with flicker
 global uniform vec4 seat_b;
 global uniform vec3 sim_o;
-const vec3 SIM_S = vec3(18.0, 7.0, 14.0);
+global uniform vec3 sim_s;
+#define SIM_S sim_s
 
 vec3 tonemap(vec3 x) {
 	x *= flash.w;

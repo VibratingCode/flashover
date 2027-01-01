@@ -4,6 +4,7 @@ extends Node3D
 ## the mat outside stops the clock.
 
 signal state_changed(v)
+static var indoors := Rect2(-7.1, -5.1, 14.2, 10.2)   # the footprint of the building on this call, so a casualty knows when they are out
 var sim: FireSim
 var sfx: Sfx
 var label := "Occupant"
@@ -19,14 +20,18 @@ var hypoxia := 0.0
 var _t := 0.0
 var _cough := randf_range(3.0, 9.0)
 var _smoke := 0.0                     # how thick the air they are lying in is
+static var care := 1.0                # how much of the smoke somebody on a firefighter's shoulder still takes in
+static var revive := 0.0              # seconds after they stop breathing that the medics can still get them back
+var revived := false
+var _stopped := 0.0                   # when they stopped breathing, in seconds on the clock
 static var _hush := 0.0               # nobody starts coughing before this, anywhere
 
 
-func setup(s: FireSim, sound: Sfx, p: Vector3, yaw: float, kid: bool, sd: int) -> void:
+func setup(s: FireSim, sound: Sfx, p: Vector3, yaw: float, kid: bool, sd: int, who := "") -> void:
 	sim = s
 	sfx = sound
 	child = kid
-	fig = Figure.make("civ", sd, kid)
+	fig = Figure.make("civ", sd, kid, who)
 	fig.mat.set_shader_parameter("ext_k", 0.0)
 	fig.mat.set_shader_parameter("body_temp", 41.0)
 	add_child(fig)
@@ -57,6 +62,9 @@ func hang(feet: Vector3, yaw: float, eye: float) -> void:
 func put_down(world: Node3D, p: Vector3, yaw: float, safe: bool) -> void:
 	reparent(world, false)
 	transform = Transform3D(Basis(Vector3.UP, yaw), p)
+	if safe and hp <= 0.0 and revive > 0.0 and Time.get_ticks_msec() * 0.001 - _stopped < revive:
+		hp = 0.12            # not well, but breathing: the medics got there in time
+		revived = true
 	state = ("safe" if hp > 0.0 else "dead_safe") if safe else "down"
 	fig.set_pose("sit" if safe and hp > 0.35 else "lie")
 	fig.mat.set_shader_parameter("ext_k", 1.0 if safe else 0.0)
@@ -83,14 +91,17 @@ func _process(dt: float) -> void:
 	if _t < 0.5: return
 	var s := sim.sample(global_position + Vector3(0, 0.2 if state == "down" else 0.1, 0))
 	_smoke = s.s
-	if state == "carried": fig.mat.set_shader_parameter("ext_k", 0.0 if absf(global_position.x) < 7.1 and absf(global_position.z) < 5.1 else 1.0)
+	if state == "carried": fig.mat.set_shader_parameter("ext_k", 0.0 if indoors.has_point(Vector2(global_position.x, global_position.z)) else 1.0)
 	if hp > 0.0 and sim.running:
 		var m := _t / 60.0
 		var rmv := 8.5 * (0.6 if child else 1.0)       # litres breathed a minute, lying still
-		cohb += 3.317e-7 * pow(s.co * 10000.0, 1.036) * rmv * m * (2.2 if child else 1.0) # small bodies fill faster
+		var mask := care if state == "carried" else 1.0   # oxygen and a mask on the way out
+		cohb += 3.317e-7 * pow(s.co * 10000.0, 1.036) * rmv * m * (2.2 if child else 1.0) * mask # small bodies fill faster
 		if s.t > 45.0: burns += pow(minf(s.t, 600.0), 3.61) / 4.1e8 * m
 		var o2: float = s.o * 20.9
 		if o2 < 15.0: hypoxia += m / exp(8.13 - 0.54 * (20.9 - o2))
 		hp = clampf(1.0 - cohb / 0.55 - burns - hypoxia, 0.0, 1.0)
-		if hp <= 0.0: state_changed.emit(self)
+		if hp <= 0.0:
+			_stopped = Time.get_ticks_msec() * 0.001
+			state_changed.emit(self)
 	_t = 0.0

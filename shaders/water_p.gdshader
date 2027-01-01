@@ -2,9 +2,9 @@ shader_type particles;
 uniform vec3 nozzle; uniform vec3 aim; uniform float fog = 0.0; uniform float half_a = 0.01; uniform float speed = 25.0; uniform float drag = 0.02; uniform float flow = 0.0; uniform vec3 carry;
 uniform sampler3D face_tex : filter_nearest, repeat_disable;
 uniform sampler3D mat_tex : filter_nearest, repeat_disable;
-global uniform vec3 sim_o; const vec3 HS = vec3(0.5, 0.25, 0.5);
+global uniform vec3 sim_o; global uniform vec3 sim_s; const vec3 HS = vec3(0.5, 0.25, 0.5);
 float r(inout uint s) { s = s * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return float((w >> 22u) ^ w) / 4294967295.0; }
-bool ok(ivec3 c) { return all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, ivec3(36, 28, 28))); }
+bool ok(ivec3 c) { return all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, ivec3(sim_s / HS + 0.5))); }
 void start() {
 	uint s = NUMBER ^ RANDOM_SEED;
 	vec3 z = normalize(aim), x = normalize(cross(z, vec3(0.03, 1.0, 0.02))), y = cross(x, z);

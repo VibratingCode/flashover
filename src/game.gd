@@ -15,6 +15,7 @@ var fx: Fx
 var hose: HoseLine
 var victims: Array = []
 var tanks: Array = []
+var wrecks: Array = []          # cars that are part of the fire
 var rain: MultiMeshInstance3D
 var env: Environment
 
@@ -27,6 +28,8 @@ var edges := 1                # drawn edges on solid things: 0 off, 1 fine, 2 bo
 var full := true              # PC: fill the screen
 var big_text := false         # PC: larger gauges and captions, for small screens
 var hud_right := false        # PC: put the instrument cluster in the other corner
+var hud_style := 0            # PC: 0 helmet camera tags stamped on the picture, 1 the instrument cluster
+var cam: Bodycam
 var _mask: Mask
 var show_fps := false
 var look := 1.0               # stick look speed
@@ -60,11 +63,20 @@ var hydrant_on := false
 var pump_bar := 7.0            # what the operator is giving the line
 var dept: Dictionary = Dept.fresh()  # the department you are building up
 var crew2: Crew = null         # the second firefighter, once the station has one
+var ladder: Ladder = null      # the ground ladder, once it is off the engine
+var aerial: Ladder = null      # the turntable ladder, on an engine that has one
 var monitor: Monitor = null    # the gun on the engine, once the station has one
 var heard: Array = []          # everything said on the radio this call, newest last
 var foam_cap := 0.0            # litres of finished foam the engine can make on one call
 var foam_left := 0.0
 var foam_on := false
+var kit := Dept.stats(Dept.fresh())   # what the station's kit adds up to, by name: see Dept.RULE
+const RADIO_OPEN_MS := 6000   # the order card puts itself away if nothing is said
+var _radio_ms := 0
+var _sent := ""
+var _sent_ms := 0
+var orders_rect := Rect2()    # where the order card was last drawn, for the fit check
+var rit_left := 0             # times the crew will still come and get you on this call
 var foam_rich := 1.0           # how much more a litre does as foam: compressed-air foam is the rich one
 var _drone := 0.0              # seconds until the drone's next report
 var _drone_said := ""
@@ -101,6 +113,7 @@ var _orders: Control
 
 func _ready() -> void:
 	randomize()
+	get_tree().auto_accept_quit = false # the window's close button goes through leave()
 	var args := Array(OS.get_cmdline_user_args())
 	if OS.is_debug_build() and FileAccess.file_exists("user://args.txt"): # headset tests: see README.md
 		args.append_array(Array(FileAccess.get_file_as_string("user://args.txt").strip_edges().split(" ", false)))
@@ -132,6 +145,7 @@ func _ready() -> void:
 	_load()
 	for x in args: if x.begins_with("q="): quality = int(x.substr(2))
 	for x in args: if x.begins_with("edges="): edges = clampi(int(x.substr(6)), 0, 2)
+	for x in args: if x.begins_with("hud="): hud_style = clampi(int(x.substr(4)), 0, 1)
 	Sfx.master(0.0 if _hush or perf else volume)
 	env = Environment.new()
 	env.background_mode = Environment.BG_COLOR
@@ -188,10 +202,10 @@ func _boot() -> void:
 func _make_hud() -> void:
 	gauges = Gauges.new()
 	gauges.g = self
-	gauges.size = Vector2(340, 356)
+	gauges.size = Vector2(340, 396)
 	if vr:
 		wrist_view = SubViewport.new()
-		wrist_view.size = Vector2i(340, 356)
+		wrist_view.size = Vector2i(340, 396)
 		wrist_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		add_child(wrist_view)
 		wrist_view.add_child(gauges)
@@ -213,11 +227,14 @@ func _make_hud() -> void:
 	else:
 		hud = CanvasLayer.new()
 		add_child(hud)
+		cam = Bodycam.new()
+		cam.g = self
+		hud.add_child(cam)
 		hud.add_child(gauges)
 		gauges.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 		gauges.offset_left = 26
 		gauges.offset_right = 366
-		gauges.offset_top = -382
+		gauges.offset_top = -422
 		gauges.offset_bottom = -26
 		# radio traffic gets a set behind it, so a message reads as a message
 		var traffic := Control.new()
@@ -279,10 +296,14 @@ func _apply_options() -> void:
 		gauges.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT if hud_right else Control.PRESET_BOTTOM_LEFT)
 		gauges.offset_left = -366 if hud_right else 26
 		gauges.offset_right = -26 if hud_right else 366
-		gauges.offset_top = -382
+		gauges.offset_top = -422
 		gauges.offset_bottom = -26
 		gauges.pivot_offset = Vector2(gauges.size.x if hud_right else 0.0, gauges.size.y)
 		if _mask: _mask.right = not hud_right
+		cam.visible = hud_style == 0
+		cam.right = hud_right
+		cam.big = big_text
+		gauges.visible = hud_style == 1
 	gauges.scale = Vector2.ONE * (1.3 if big_text else 1.0)
 	cap_label.add_theme_font_size_override("font_size", 38 if big_text else 30)
 	prompt_label.add_theme_font_size_override("font_size", 34 if big_text else 26)
@@ -292,7 +313,7 @@ func _apply_options() -> void:
 func _options() -> void:
 	_save()
 	_apply_options()
-	panel.options(quality, full, big_text, look, show_fps, relaxed, hud_right, edges)
+	panel.options(quality, full, big_text, look, show_fps, relaxed, hud_right, edges, hud_style)
 
 
 ## Name of a control, for whichever device was used last.
@@ -406,6 +427,7 @@ func _captions(dt: float) -> void:
 
 ## What this call is, in two or three words.
 func goal_word() -> String:
+	if mission.has("task"): return mission.task
 	match goal:
 		"fire": return "SAVE THE HOUSE"
 		"rescue": return "GET THEM OUT"
@@ -419,23 +441,34 @@ func owns(id: String) -> bool:
 
 ## Put the station's kit on the engine and on your back.
 func _issue() -> void:
-	Stream.fit(owns("line"))
-	tank_size = 3000.0 if owns("pump") else TANK
-	pump_max = 14.0 if owns("pump") else 10.0
-	player.bottle = 3600.0 if owns("long") else (2400.0 if owns("bottle") else Player.BOTTLE)
-	player.has_tic = owns("tic")
+	kit = Dept.stats(dept)
+	Stream.fit(kit.big_line > 0.0, kit.flow)
+	tank_size = kit.tank
+	pump_max = kit.pump
+	player.bottle = kit.air
+	player.has_tic = kit.tic > 0.0
+	player.fit_tic(kit.tic > 1.5)
 	if not player.has_tic and player.tool == "tic": player.tool = "nozzle"
-	foam_cap = 8000.0 if owns("cafs") else (4000.0 if owns("foam") else 0.0)
-	foam_rich = 1.8 if owns("cafs") else 1.0
+	foam_cap = kit.foam
+	foam_rich = kit.foam_rich
 	foam_left = foam_cap
 	foam_on = false
-	player.kick = 0.55 if owns("cafs") else 1.0
+	player.kick = kit.kick
+	player.kit_burn = kit.burn
+	player.kit_leak = kit.leak
+	player.carry_k = minf(kit.carry, 0.95)
+	player.lamp_k = kit.lamp
+	hose.max_len = kit.hose
+	Victim.care = kit.medic
+	Victim.revive = kit.revive
+	rit_left = int(kit.rit)
+	for d: Door in house.doors: d.hits = minf(d.hits, kit.door)
 	_drone = 6.0
 	_drone_said = ""
 	player.air_l = player.bottle
 	player.air = 1.0
-	player.kit_heat = 0.62 if owns("gear") else 1.0
-	player.kit_work = 0.86 if owns("light") else 1.0
+	player.kit_heat = kit.heat
+	player.kit_work = kit.work
 
 
 func fire_word() -> String:
@@ -468,10 +501,13 @@ func build(m: Dictionary) -> void:
 	level.add_child(house)
 	var pl: Dictionary = House.plans()[m.plan]
 	var deep: float = int(pl.get("below", 0)) * float(pl.get("fh", House.FH))
+	sim.resize(m.get("grid", pl.get("grid", FireSim.BASE_N)), m.get("grid_at", pl.get("grid_at", FireSim.ORIGIN)))
 	sim.set_dig(deep)
 	RenderingServer.global_shader_parameter_set("sim_o", sim.org)
+	RenderingServer.global_shader_parameter_set("sim_s", FireSim.SIZE)
 	house.clutter = Missions.clutter_override if Missions.clutter_override >= 0.0 else float(m.get("clutter", 0.0))
 	house.spills = m.get("spill", [])
+	house.cars = m.get("cars", [])
 	house.door_life = float(m.get("doors", 1.0))
 	house.build(m.plan, m.seed)
 	house.set_power(true)
@@ -524,15 +560,22 @@ func build(m: Dictionary) -> void:
 		if auto: print("  storey %d band %.2f..%.2f polys %d" % [s, nm.filter_baking_aabb.position.y, nm.filter_baking_aabb.end.y, nm.get_polygon_count()])
 	if auto: print("NAV baked in %d ms, %d storeys, %d polys" % [Time.get_ticks_msec() - t0, house.floors + house.below, polys])
 	monitor = null
-	if owns("deck") or owns("remote"):
+	if kit.gun > 0.0:
 		monitor = Monitor.new()
 		level.add_child(monitor)
 		monitor.global_transform = street.truck_xf * Transform3D(Basis(), Vector3(1.15, 2.13, 0))
-		monitor.setup(self, owns("remote"))
+		monitor.setup(self, kit.gun > 1.5)
+		monitor.lpm *= kit.gun_flow
+	ladder = null
+	aerial = null
+	if kit.ladder > 1.5:
+		aerial = Ladder.new()
+		level.add_child(aerial)
+		aerial.bed_on(self, street.truck_xf * Transform3D(Basis(), Vector3(-3.45, 2.42, 0)))
 	crew = Crew.new()
 	level.add_child(crew)
 	crew.setup(self, street.pump_pos + Vector3(0.4, -1.05, 1.4))
-	if owns("crew"):
+	if kit.crew > 1.5:
 		crew2 = Crew.new()
 		level.add_child(crew2)
 		crew2.setup(self, street.pump_pos + Vector3(1.5, -1.05, 1.9))
@@ -544,7 +587,7 @@ func build(m: Dictionary) -> void:
 		crew2 = null
 		crew.other = null
 	crew.radio.connect(func(t): say(t, 3.2))
-	foam_cap = 8000.0 if owns("cafs") else (4000.0 if owns("foam") else 0.0)
+	foam_cap = kit.foam
 	crew.build_menu()
 	if crew2: crew2.menu = crew.menu
 	if m.rain: _make_rain()
@@ -563,15 +606,29 @@ func build(m: Dictionary) -> void:
 	for t in m.get("tanks", []):
 		var k := PropaneTank.new()
 		level.add_child(k)
+		k.oxygen = t.size() > 2 and str(t[2]) == "oxygen"
 		k.setup(sim, sfx, house.origin + Vector3(t[0], 0.03, t[1]))
 		k.burst.connect(_burst)
 		tanks.append(k)
+	Victim.indoors = Rect2(house.origin.x, house.origin.z, house.size.x, house.size.y).grow(0.1)
+	wrecks.clear()
+	for i in house.car_xf.size():
+		var c: Dictionary = m.cars[i]
+		if not (c.get("hot", false) or c.get("ev", false)): continue
+		var w := Wreck.new()
+		level.add_child(w)
+		w.setup(sim, sfx, house.car_xf[i], bool(c.get("ev", false)))
+		w.bang.connect(_wreck_bang)
+		wrecks.append(w)
 	for p in m.people:
 		var v := Victim.new()
 		level.add_child(v)
-		v.setup(sim, sfx, house.room_point(p[1], p[2], p[3], 0.02), p[4], p[5], m.seed + victims.size() * 7 + 2)
+		# "@" is out of doors: the two numbers are then a place on the plan, not a share of a room
+		var at: Vector3 = house.origin + Vector3(p[2], 0.03, p[3]) if p[1] == "@" else house.room_point(p[1], p[2], p[3], 0.02)
+		if p.size() > 6: at.y += float(p[6])     # in a bed, not on the floor
+		v.setup(sim, sfx, at, p[4], p[5], m.seed + victims.size() * 7 + 2, p[0])
 		v.label = p[0]
-		v.room = p[1]
+		v.room = "road" if p[1] == "@" else p[1]
 		v.state_changed.connect(_victim_changed)
 		victims.append(v)
 	clock = 0.0
@@ -596,7 +653,7 @@ func build(m: Dictionary) -> void:
 	sim.load = float(m.get("load", 1.0))
 	var seats: Array = [house.origin + Vector3(m.fire[0], m.fire[1], m.fire[2])]
 	for f in m.get("fires", []): seats.append(house.origin + Vector3(f[0], f[1], f[2]))
-	var steps := int(m.burn * 24)
+	var steps := int((Missions.burn_override if Missions.burn_override >= 0.0 else float(m.burn)) * 24)
 	var done := 0
 	var per := 5
 	var vented := false
@@ -704,6 +761,9 @@ func _picked(id: String) -> void:
 		"o_side":
 			hud_right = not hud_right
 			_options()
+		"o_hud":
+			hud_style = 1 - hud_style
+			_options()
 		"o_look":
 			look = {0.7: 1.0, 1.0: 1.4}.get(look, 0.7)
 			_options()
@@ -719,7 +779,7 @@ func _picked(id: String) -> void:
 			_save()
 			if state == "paused": panel.pause(volume, _pause_info())
 			else: panel.menu(Missions.all(), best, volume)
-		"quit": get_tree().quit()
+		"quit": leave()
 		"go": _go()
 		"resume": _resume()
 		"end": finish("command")
@@ -743,10 +803,13 @@ func start(i: int) -> void:
 
 func _start(m: Dictionary) -> void:
 	mission = m
+	Figure.gear = Dept.era_of(dept)       # the crew turn out in what the department can afford
 	goal = m.get("goal", "both")
+	kit = Dept.stats(dept)
 	limit = float(m.get("limit", 0.0))
+	if limit > 0.0: limit += kit.clock      # a company that is on the road sooner has longer at the fire
 	collapse = 0.0
-	collapse_secs = float(m.get("collapse_secs", 30.0))
+	collapse_secs = float(m.get("collapse_secs", 30.0)) + kit.warn
 	involved = 0.0
 	_clear_t = 0.0
 	heard.clear()
@@ -770,7 +833,7 @@ func _go() -> void:
 	if hud: hud.visible = true
 	if wrist_view: wrist_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	say("Engine Four on scene. You have the attack line.", 4.0)
-	if victims.size() > 0: say("%s still inside. Search and rescue comes first." % ("One person" if victims.size() == 1 else "%s people" % ["No", "One", "Two", "Three"][victims.size()]), 4.5)
+	if victims.size() > 0: say(("%s down in the road. Get them clear first." if mission.get("outdoors", false) else "%s still inside. Search and rescue comes first.") % ("One person" if victims.size() == 1 else "%s people" % ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"][victims.size()]), 4.5)
 	_fade(0.0, 1.2)
 
 
@@ -841,6 +904,16 @@ func _fade(to: float, secs: float) -> void:
 func _down(why: String) -> void:
 	if state != "play": return
 	if player.carrying: player._lower()
+	if rit_left > 0:
+		# The crew whose only job is this come in and drag you out. You are
+		# alive, on the street, hurt, and whoever you were carrying is where you fell.
+		rit_left -= 1
+		player.pulled_out(street.triage_pos + Vector3(1.6, 0.0, 1.2))
+		player.fade = 1.0
+		_fade(0.0, 2.2)
+		sfx.play_radio("ack", -12.0)
+		urgent("Mayday answered. They pulled you out. " + ("That was the last time they can." if rit_left == 0 else "They can do that once more."), 6.0)
+		return
 	finish("down", why)
 
 
@@ -862,6 +935,7 @@ func finish(how: String, why := "") -> void:
 	var w: Array = {"both": [50.0, 35.0, 15.0], "fire": [0.0, 70.0, 30.0], "rescue": [80.0, 0.0, 20.0]}.get(goal, [50.0, 35.0, 15.0])
 	var a: float = w[0] * (ppl / n if n > 0 else 1.0)
 	var keep := clampf(1.0 - sim.damage / 0.45, 0.0, 1.0)
+	if keep > 0.0 and how != "lost": keep = minf(1.0, keep + kit.keep)   # what the covers and the salvage crew kept dry
 	var b: float = w[1] * keep
 	var pace0: float = limit if limit > 0.0 else float(mission.par)
 	var quick_pace: float = clampf(2.0 - clock / maxf(pace0, 30.0), 0.0, 1.0)
@@ -885,6 +959,8 @@ func finish(how: String, why := "") -> void:
 			if goal == "rescue": text = "Everyone is accounted for. " + ("All of them out and breathing." if saved == n else "Not all of them made it.")
 			else: text = "Fire's out. " + ("Everyone is out and breathing." if saved == n and n > 0 else ("The building was clear." if n == 0 else "Not everyone made it."))
 	var got := Dept.reward(goal, (ppl / n if n > 0 else 1.0), keep, n, how, quick_pace, float(mission.get("tier", 1.0)))
+	got.pay = int(round((float(got.pay) * kit.pay + kit.pay_flat) / 10.0) * 10)
+	got.xp = int(round(float(got.xp) * kit.xp))
 	var was_rank := Dept.rank_of(int(dept.xp))
 	dept.money = int(dept.money) + int(got.pay)
 	dept.xp = int(dept.xp) + int(got.xp)
@@ -918,7 +994,7 @@ var _clear_t := 0.0
 ## How far gone the building is, and the thirty seconds you get once it is lost.
 func _structure(step: float) -> void:
 	var at: float = float(mission.get("collapse_at", 0.55))
-	involved = clampf(sim.damage / maxf(at, 0.05), 0.0, 1.0)
+	involved = 0.0 if mission.get("no_collapse", false) else clampf(sim.damage / maxf(at, 0.05), 0.0, 1.0)
 	if collapse > 0.0:
 		collapse -= step
 		if collapse <= 6.0: once("c6", "Get out. Now.", 2.0, true)
@@ -988,6 +1064,7 @@ func _load() -> void:
 		full = d.get("full", true)
 		big_text = d.get("big_text", big_text)
 		hud_right = d.get("hud_right", hud_right)
+		hud_style = clampi(int(d.get("hud_style", hud_style)), 0, 1)
 		relaxed = d.get("relaxed", false)
 		show_fps = d.get("fps", false)
 		look = clampf(float(d.get("look", 1.0)), 0.7, 1.4)
@@ -998,7 +1075,7 @@ func _load() -> void:
 func _save() -> void:
 	if auto: return
 	var f := FileAccess.open("user://save.json", FileAccess.WRITE)
-	if f: f.store_string(JSON.stringify({best = best, dept = dept, smooth = smooth_turn, volume = volume, quick = quick, quick_hand = quick_hand, quality = quality, edges = edges, full = full, big_text = big_text, hud_right = hud_right, fps = show_fps, look = look, relaxed = relaxed}))
+	if f: f.store_string(JSON.stringify({best = best, dept = dept, smooth = smooth_turn, volume = volume, quick = quick, quick_hand = quick_hand, quality = quality, edges = edges, full = full, big_text = big_text, hud_right = hud_right, hud_style = hud_style, fps = show_fps, look = look, relaxed = relaxed}))
 
 
 # ------------------------------------------------------------------ events
@@ -1008,7 +1085,10 @@ func on_rescued(v: Victim) -> void:
 		saved += 1
 		sfx.play_radio("ack", -15.0)
 		var left := _inside()
-		say(("Medics have %s." % v.label) + (" %d still inside." % left if left > 0 else " That's everyone. Now put this fire out."), 4.5)
+		if v.revived:
+			lost = maxi(0, lost - 1)
+			say("Medics have %s. They have a pulse back." % v.label, 4.5)
+		else: say(("Medics have %s." % v.label) + (" %d still %s." % [left, "down" if mission.get("outdoors", false) else "inside"] if left > 0 else " That's everyone. Now put this fire out."), 4.5)
 	else: say("Medics have %s. We were too late." % v.label, 4.5)
 
 
@@ -1025,9 +1105,31 @@ func _victim_changed(v: Victim) -> void:
 		if v.state != "dead_safe": say("We've lost contact with someone inside.", 4.0)
 
 
+func _wreck_bang(p: Vector3, what: String) -> void:
+	var d: float = player.global_position.distance_to(p)
+	match what:
+		"tyre":
+			if d < 2.2: player.blast(p, 0.16)
+			once("tyre", "That was a tyre. Stay off the wheels and the ends of a burning car: tyres, struts and bumpers all let go.", 5.0)
+		"strut":
+			if d < 2.6 and absf((player.global_position - p).normalized().dot(Vector3(0, 0, 1))) > 0.0: player.blast(p, 0.1)
+			once("strut", "Struts are going. Work it from the corners, never square on to the bonnet or the boot.", 5.0)
+		"battery":
+			urgent("The battery has gone. Electric vehicle, thermal runaway: it will keep coming back. Water on the underside and keep it there.", 6.0)
+		"cold":
+			say("Battery is cold. No more cells going off.", 4.0)
+
+
+## An electric car's battery that has not been cooled right through: the fire is not out while one is.
+func battery_live() -> bool:
+	for w: Wreck in wrecks: if w.live(): return true
+	return false
+
+
 func _burst(p: Vector3) -> void:
 	player.blast(p, 1.0)
 	urgent("Cylinder's gone! Report your condition.", 3.5)
+	if mission.get("plan", "") == "hospital": once("o2", "That was oxygen. Everything near it will burn harder now. Cool the rest of that store.", 5.0)
 	for w in house.windows: if not w.broken and w.centre().distance_to(p) < 6.0: w.shatter()
 	for d in house.doors: if d.kind != "garage" and d.global_position.distance_to(p) < 4.0 and d.open < 0.1:
 		d.locked = false
@@ -1058,6 +1160,94 @@ func foam_order() -> void:
 
 ## "Deck gun" on the radio. The operator lays it on what you are looking at.
 ## He will not open it into a dry tank, and he tells you if he cannot reach.
+## The ladders that are up and fit to climb.
+func ladders() -> Array:
+	var out := []
+	for l: Ladder in [ladder, aerial]:
+		if l != null and is_instance_valid(l) and l.footed: out.append(l)
+	return out
+
+
+## The window you are looking at, glass in or out, near or far.
+func aimed_window() -> HouseWindow:
+	var h: Vector3 = player.head.global_position
+	var f: Vector3 = -player.head.global_basis.z
+	var best: HouseWindow = null
+	var bd := 0.05
+	for w: HouseWindow in house.windows:
+		var d: Vector3 = w.centre() - h
+		if d.length() > 45.0: continue
+		var off := 1.0 - d.normalized().dot(f)
+		if off < bd:
+			bd = off
+			best = w
+	return best
+
+
+## "Ladder to that window": the aerial if it can get there, else the ladder off the side of the engine.
+func ladder_order() -> void:
+	var w := aimed_window()
+	if w == null:
+		answer("Say again which window. Look straight at it and call it.", 3.5)
+		return
+	var why := ""
+	if aerial != null:
+		var pa := Ladder.plan(self, w, aerial.foot)
+		if pa.ok:
+			if player.ladder == aerial:
+				answer("Not while you are on it.", 2.5)
+				return
+			if aerial.window == w and (aerial.footed or aerial.busy):
+				answer("Aerial is already on that one.", 2.5)
+				return
+			say("Pump, aerial to that window.", 2.5)
+			answer("Aerial coming round. Stand clear of the turntable.", 3.5)
+			aerial.send(w, pa)
+			sfx.play_at("valve", aerial.foot, -6.0)
+			return
+		why = pa.why
+	var pg := Ladder.plan(self, w)
+	if not pg.ok:
+		answer(why if why != "" and "too high" in str(pg.why) else pg.why, 4.5)
+		return
+	if ladder != null and is_instance_valid(ladder):
+		if player.ladder == ladder:
+			answer("Not while you are on it.", 2.5)
+			return
+		if ladder.window == w:
+			answer("Ladder is already on that one.", 2.5)
+			return
+	# whoever has their hands free takes it: the second firefighter for choice
+	var who: Crew = null
+	for c: Crew in [crew2, crew]:
+		if c != null and c.carrying == null and c.job not in ["out", "back", "fetch"]:
+			who = c
+			break
+	if who == null:
+		answer("Nobody free to throw a ladder. Wait one.", 3.0)
+		return
+	var old: Ladder = ladder if ladder != null and is_instance_valid(ladder) else null
+	var l := Ladder.new()
+	level.add_child(l)
+	l.pitch_to(self, w, pg)
+	ladder = l
+	who.take_ladder(l, old)
+	say("Ladder to that window.", 2.5)
+	answer("Ladder coming. %d metres, to the %s." % [int(round(l.foot.distance_to(l.tip))), _side_name(w)], 3.5)
+
+
+func _side_name(w: HouseWindow) -> String:
+	if w.axis == 2: return "front" if w.outward > 0.0 else "back"
+	return "right-hand side" if w.outward > 0.0 else "left-hand side"
+
+
+func ladder_ready(l: Ladder) -> void:
+	sfx.play_at("click", l.foot + Vector3.UP, 0.0)
+	var glass := "" if l.open() else " The glass is still in: take it with the axe from the top."
+	if l.aerial: answer("Aerial is on the window. Up the steps at the side of the engine." + glass, 5.0)
+	else: answer("Ladder is up and footed." + glass, 4.5)
+
+
 func gun_order(on: bool) -> void:
 	if monitor == null: return
 	if not on:
@@ -1101,7 +1291,7 @@ func gun_order(on: bool) -> void:
 ## The drone's eye: which rooms are alight, and anybody it can see from above
 ## through a window. It reports when the picture changes, not on a timer.
 func _drone_report(dt: float) -> void:
-	if not owns("drone") or state != "play": return
+	if kit.drone <= 0.0 or state != "play": return
 	_drone -= dt
 	if _drone > 0.0: return
 	_drone = 9.0
@@ -1135,8 +1325,8 @@ func use_water(l: float) -> void:
 
 func stations() -> Array:
 	var a := []
-	if not hydrant_on: a.append({id = "hydrant", text = "Open the hydrant", pos = street.hydrant_pos + Vector3(0, 0.75, 0), secs = 3.0})
-	if player.air < 0.97: a.append({id = "air", text = "Change air bottle", pos = street.tool_pos, secs = 2.5})
+	if not hydrant_on: a.append({id = "hydrant", text = "Open the hydrant", pos = street.hydrant_pos + Vector3(0, 0.75, 0), secs = kit.hyd_secs})
+	if player.air < 0.97: a.append({id = "air", text = "Change air bottle", pos = street.tool_pos, secs = kit.bottle_secs})
 	if gas_on: a.append({id = "gas", text = "Shut the gas valve", pos = house.gas_valve(), secs = 1.6})
 	a.append({id = "fan", text = "Stop the fan" if fan_on else "Start the fan", pos = _fan_pos() + Vector3(0, 0.75, 0), secs = 1.2})
 	return a
@@ -1153,7 +1343,7 @@ func station_done(id: String) -> void:
 			hydrant_on = true
 			sfx.play_at("valve", street.hydrant_pos + Vector3.UP, 4.0)
 			_supply_line()
-			say("Hydrant's on. You have all the water you want.", 3.5)
+			say("Hydrant's on. You have all the water you want." + (" Big supply line's charged: the pump has more to give." if kit.hyd_bar > 0.0 else ""), 3.5)
 		"air":
 			player.air_l = player.bottle
 			player.air = 1.0
@@ -1170,7 +1360,7 @@ func station_done(id: String) -> void:
 			sim.fans.clear()
 			if fan_on:
 				var d: Door = house.doors[0]
-				sim.fans.append([Vector3(d.global_position.x, 0.9, d.global_position.z + 1.0), Vector3(0, 0, -1), 0.9, 7.0])
+				sim.fans.append([Vector3(d.global_position.x, 0.9, d.global_position.z + 1.0), Vector3(0, 0, -1), 0.9, 7.0 * kit.fan])
 				if sim.burn_cells > 40: once("fan", "That fan is feeding the fire. Knock it down before you push air.")
 
 
@@ -1212,6 +1402,7 @@ func _process(dt: float) -> void:
 				panel.place(player.head, 1.75, -0.55 if state == "menu" else 0.0)
 	if not vr:
 		gauges.queue_redraw()
+		if crew and crew.open and Time.get_ticks_msec() - _radio_ms > RADIO_OPEN_MS: _radio_menu(false)
 		if _orders: _orders.queue_redraw()
 		if show_fps: _fps.text = "%d fps" % Engine.get_frames_per_second()
 	if not vr and quality == 0: _hold_speed(dt)
@@ -1274,7 +1465,8 @@ func screenshot(clean := false) -> void:
 		path = dir.path_join("%s (%d).png" % [stem, n])
 		n += 1
 	last_shot = path
-	WorkerThreadPool.add_task(func() -> void: img.save_png(path))   # off the frame: a big picture takes a while to pack
+	if _shot_task >= 0: WorkerThreadPool.wait_for_task_completion(_shot_task)
+	_shot_task = WorkerThreadPool.add_task(func() -> void: img.save_png(path))   # off the frame: a big picture takes a while to pack
 	if sfx: sfx.play_ui("click", -14.0)
 	if _toast == null:
 		var layer := CanvasLayer.new()
@@ -1312,6 +1504,9 @@ func _input(e: InputEvent) -> void:
 		pad = now
 		panel.pad = pad
 		if state != "play": _mouse(false)
+	if _radio_input(e):
+		get_viewport().set_input_as_handled()
+		return
 	if pad and panel.shown and panel.needs_focus():
 		panel.focus_first()
 		get_viewport().set_input_as_handled() # the first press only wakes the menu up
@@ -1319,16 +1514,6 @@ func _input(e: InputEvent) -> void:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if vr: return
-	if e is InputEventJoypadButton and e.pressed and crew and crew.open:
-		if e.button_index in [JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_UP]:
-			crew.pick = posmod(crew.pick + (1 if e.button_index == JOY_BUTTON_DPAD_DOWN else -1), crew.menu.size())
-			sfx.play_ui("click", -16.0)
-			get_viewport().set_input_as_handled()
-			return
-		if e.button_index == JOY_BUTTON_A:
-			_order_pick()
-			get_viewport().set_input_as_handled()
-			return
 	if e is InputEventJoypadButton and e.pressed:
 		if e.button_index == JOY_BUTTON_START:
 			if state == "play": pause()
@@ -1338,24 +1523,59 @@ func _unhandled_input(e: InputEvent) -> void:
 		full = not full
 		_save()
 		_apply_options()
-	if state == "play" and crew:
-		var want := Input.is_physical_key_pressed(KEY_TAB) or Input.is_joy_button_pressed(pad_id, JOY_BUTTON_RIGHT_STICK)
-		if want != crew.open: _radio_menu(want)
-	if crew and crew.open and e is InputEventKey and e.pressed and not e.echo:
-		if e.physical_keycode >= KEY_1 and e.physical_keycode < KEY_1 + crew.menu.size():
-			crew.pick = e.physical_keycode - KEY_1
-			_order_pick()
-			return
 	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_ESCAPE:
 		if state == "play": pause()
 		elif panel.shown and panel.back_id != "": _picked(panel.back_id)   # Escape is "back" on every screen that has one
 		elif state == "paused": _resume()
 
 
-## Hold to open the order list; let go, or choose, to send it.
+## The radio. Space is under your thumb: tap it and the order card comes up,
+## then tap the order's key, which is one of the keys round W A S D. Two taps,
+## and neither hand has moved. Holding Space while you choose works as well,
+## and so does Tab, which is where the radio used to be. On a pad it is a click
+## of the right stick and then one button. Returns true when it used the event.
+func _radio_input(e: InputEvent) -> bool:
+	if state != "play" or crew == null or vr: return false
+	var ms := Time.get_ticks_msec()
+	if e is InputEventKey and not e.echo and e.physical_keycode in [KEY_SPACE, KEY_TAB]:
+		if e.pressed:
+			_radio_menu(not crew.open)
+			_radio_ms = ms
+		elif crew.open and ms - _radio_ms > 420: _radio_menu(false)   # held while choosing, then let go
+		return true
+	if e is InputEventJoypadButton and e.button_index == JOY_BUTTON_RIGHT_STICK:
+		if e.pressed:
+			_radio_menu(not crew.open)
+			_radio_ms = ms
+		return true
+	if not crew.open: return false
+	if e is InputEventKey and e.pressed and not e.echo:
+		if e.physical_keycode == KEY_ESCAPE:
+			_radio_menu(false)
+			return true
+		for i in crew.menu.size():
+			if int(crew.menu[i].key) == e.physical_keycode:
+				crew.pick = i
+				_order_pick()
+				return true
+		# a key that is some other order on a better-equipped engine does nothing, rather than its everyday job
+		return e.physical_keycode in [KEY_1, KEY_2, KEY_3, KEY_4, KEY_Q, KEY_E, KEY_R, KEY_F, KEY_Z, KEY_X, KEY_C, KEY_V]
+	if e is InputEventJoypadButton:
+		if not e.pressed: return true
+		for i in crew.menu.size():
+			if int(crew.menu[i].pad) == e.button_index:
+				crew.pick = i
+				_order_pick()
+				return true
+		return e.button_index != JOY_BUTTON_START
+	return false
+
+
 func _radio_menu(on: bool) -> void:
+	if on == crew.open: return
 	crew.open = on
 	player.radio_open = on
+	_radio_ms = Time.get_ticks_msec()
 	if on: sfx.play_ui("tick", -18.0)
 
 
@@ -1364,35 +1584,85 @@ func _order_pick() -> void:
 	crew.order(order)
 	# the pump, the gun and the foam are one person's job: only crew work is for both
 	if crew2 and order in ["with", "search", "carry", "vent"]: crew2.order(order)
-	_radio_menu(false)
+	_sent = order
+	_sent_ms = Time.get_ticks_msec()
+	# the pump goes up a bar at a time, so its card stays for the next tap; anything else is said once
+	if order in ["up", "down"]: _radio_ms = Time.get_ticks_msec() - (RADIO_OPEN_MS - 2200)
+	else: _radio_menu(false)
 
 
-## The radio order list, drawn only while it is held open.
-## The order list, drawn as the set you are pressing: it sits clear of the
-## instrument cluster in the corner, because covering your own air gauge to
-## talk to your crew would be a poor piece of design.
+## One key of the order card: the key itself, or the button, as the thing you press.
+func _draw_cap(c: Control, f: Font, at: Vector2, o: Dictionary, lit: bool) -> void:
+	var lime := Color(0.86, 0.9, 0.15)
+	var s := 38.0
+	var r := Rect2(at, Vector2(s, s))
+	var face := lime if lit else Color(0.13, 0.15, 0.17)
+	var ink := Color(0.04, 0.05, 0.05) if lit else Color(0.93, 0.95, 0.9)
+	if not pad:
+		c.draw_rect(Rect2(r.position + Vector2(0, 3), r.size), Color(0, 0, 0, 0.55))
+		c.draw_rect(r, face)
+		c.draw_rect(r, lime if lit else Color(0.42, 0.46, 0.4), false, 1.5)
+		c.draw_string(f, at + Vector2(0, 27), str(o.cap), HORIZONTAL_ALIGNMENT_CENTER, s, 22, ink)
+		return
+	var mid := at + Vector2(s, s) * 0.5
+	var g := str(o.pcap)
+	if g in ["up", "right", "down", "left"]:
+		c.draw_rect(r, face)
+		c.draw_rect(r, lime if lit else Color(0.42, 0.46, 0.4), false, 1.5)
+		var d: Vector2 = {"up": Vector2(0, -1), "right": Vector2(1, 0), "down": Vector2(0, 1), "left": Vector2(-1, 0)}[g]
+		var n := Vector2(-d.y, d.x)
+		c.draw_colored_polygon(PackedVector2Array([mid + d * 10.0, mid - d * 6.0 + n * 9.0, mid - d * 6.0 - n * 9.0]), ink)
+	elif g.length() == 1:
+		c.draw_circle(mid, s * 0.5, face)
+		c.draw_arc(mid, s * 0.5, 0.0, TAU, 32, lime if lit else Color(0.42, 0.46, 0.4), 1.5, true)
+		c.draw_string(f, at + Vector2(0, 27), g, HORIZONTAL_ALIGNMENT_CENTER, s, 21, ink)
+	else:
+		var q := Rect2(at + Vector2(-4, 7), Vector2(s + 8, s - 14))
+		c.draw_rect(q, face)
+		c.draw_rect(q, lime if lit else Color(0.42, 0.46, 0.4), false, 1.5)
+		c.draw_string(f, at + Vector2(-4, 26), g, HORIZONTAL_ALIGNMENT_CENTER, s + 8, 17, ink)
+
+
+## The order card. It is laid out as the keys are under your hand, it sits
+## beside your readings and never on them, and an order keeps its place on it
+## for good: what the engine cannot do yet is a gap, not a reshuffle.
 func _draw_orders(c: Control) -> void:
-	if crew == null or not crew.open: return
+	orders_rect = Rect2()
+	if crew == null: return
+	var ms := Time.get_ticks_msec()
+	if not crew.open: return
 	var f := ThemeDB.fallback_font
-	var n := crew.menu.size()
-	var w := 430.0
-	var h: float = n * 42.0 + 54.0
-	var ox: float = (c.size.x - w - 26.0) if hud_right else 40.0
-	var o := Vector2(ox, minf(c.size.y * 0.42, c.size.y - 420.0) - n * 21.0)
-	var box := Rect2(o - Vector2(14, 40), Vector2(w, h))
-	c.draw_rect(box, Color(0.02, 0.025, 0.03, 0.9))
+	var lime := Color(0.86, 0.9, 0.15)
+	var col_w := 226.0
+	var row_h := 52.0
+	var rows := 2
+	for o: Dictionary in crew.menu: rows = maxi(rows, int(o.at.y) + 1)
+	var w := col_w * 4.0 + 64.0
+	var h: float = rows * row_h + 58.0
+	# the free width beside the readings
+	var x0 := 24.0
+	var x1 := c.size.x - 24.0
+	var blk := cam.block if hud_style == 0 and cam else (gauges.get_global_rect() if gauges else Rect2())
+	if blk.size.x > 1.0:
+		if blk.get_center().x > c.size.x * 0.5: x1 = blk.position.x - 20.0
+		else: x0 = blk.end.x + 20.0
+	var k := minf(1.0, (x1 - x0) / w)
+	var o0 := Vector2(x0 + (x1 - x0 - w * k) * 0.5, c.size.y * 0.615)
+	orders_rect = Rect2(o0, Vector2(w, h) * k)
+	c.draw_set_transform(o0, 0.0, Vector2(k, k))
+	var box := Rect2(Vector2.ZERO, Vector2(w, h))
+	c.draw_rect(box, Color(0.02, 0.025, 0.03, 0.88))
 	c.draw_rect(box, Color(0.22, 0.24, 0.2), false, 1.0)
-	c.draw_rect(Rect2(box.position, Vector2(w, 3)), Color(0.86, 0.9, 0.15))
-	c.draw_string(f, o - Vector2(0, 12), "RADIO", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.86, 0.9, 0.15))
-	c.draw_string(f, Vector2(0, o.y - 12), "to the crew", HORIZONTAL_ALIGNMENT_RIGHT, o.x + w - 28.0, 17, Color(0.5, 0.54, 0.56))
-	for i in n:
-		var sel := i == crew.pick
-		var y: float = o.y + 34 + i * 42
-		if sel:
-			c.draw_rect(Rect2(o.x - 8, y - 24, w - 12, 36), Color(0.86, 0.9, 0.15, 0.2))
-			c.draw_rect(Rect2(o.x - 8, y - 24, 3, 36), Color(0.86, 0.9, 0.15))
-		c.draw_string(f, Vector2(o.x + 6, y), "%d" % (i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.86, 0.9, 0.15) if sel else Color(0.45, 0.48, 0.5))
-		c.draw_string(f, Vector2(o.x + 34, y), str(crew.menu[i].label), HORIZONTAL_ALIGNMENT_LEFT, -1, 25, Color.WHITE if sel else Color(0.72, 0.75, 0.78))
+	c.draw_rect(Rect2(Vector2.ZERO, Vector2(w, 3)), lime)
+	c.draw_string(f, Vector2(18, 28), "RADIO", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, lime)
+	c.draw_string(f, Vector2(0, 28), ("press one button" if pad else "press one key") + "   ·   " + ("click the stick again to put it away" if pad else "Space puts it away"),
+			HORIZONTAL_ALIGNMENT_RIGHT, w - 18.0, 15, Color(0.5, 0.54, 0.56))
+	for o: Dictionary in crew.menu:
+		var at := Vector2(20.0 + o.at.x * col_w + o.at.y * 14.0, 46.0 + o.at.y * row_h)
+		var lit: bool = _sent == str(o.id) and ms - _sent_ms < 320
+		_draw_cap(c, f, at, o, lit)
+		c.draw_string(f, at + Vector2(52, 27), str(o.short), HORIZONTAL_ALIGNMENT_LEFT, col_w - 62.0, 21, Color.WHITE if lit else Color(0.82, 0.85, 0.86))
+	c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 ## The panel behind a line of radio traffic: a tag, a rule, and a meter that
@@ -1420,6 +1690,28 @@ func _draw_traffic(c: Control) -> void:
 
 func _notification(w: int) -> void:
 	if w == NOTIFICATION_APPLICATION_FOCUS_OUT and state == "play" and not vr and not auto: pause()
+	if w == NOTIFICATION_WM_CLOSE_REQUEST: leave()
+
+
+var _leaving := false
+var _shot_task := -1
+
+## Leave the program. The fire sim reads its results back from the graphics
+## card a few frames after it asks for them; going while one of those is still
+## on its way brought the released game down on its way out. So stop the fire,
+## let what is in flight land, and only then go. Every way out comes through
+## here: the Quit button, the window's own close button, and the checks.
+func leave(code := 0) -> void:
+	if _leaving: return
+	_leaving = true
+	if _shot_task >= 0: WorkerThreadPool.wait_for_task_completion(_shot_task) # a picture still being written
+	if sim:
+		sim.running = false
+		var n := 0
+		while n < 40 and (sim._pending or n < 8):
+			await get_tree().process_frame
+			n += 1
+	get_tree().quit(code)
 
 
 func _play(dt: float) -> void:
@@ -1444,7 +1736,7 @@ func _play(dt: float) -> void:
 	_drone_report(step)
 	fx.foam = foam_on and foam_left > 0.0
 	if crew and crew.job == "with" and sim.megawatts > 7.0: once("mw", "This is more than two lines can hold. Think about where you stop it.", 4.0)
-	var out := sim.burn_cells <= 2 and sim.hot_cells < maxi(30, _peak / 14) and not gas_on
+	var out := sim.burn_cells <= 2 and sim.hot_cells < maxi(30, _peak / 14) and not gas_on and not battery_live()
 	_out = _out + step if out else 0.0
 	_structure(step)
 	match goal:
@@ -1601,4 +1893,4 @@ func _perf_run() -> void:
 				gpu += RenderingServer.viewport_get_measured_render_time_gpu(v)
 			print("PERF %s fps %d worst %.1f cpu %.2f gpu %.2f script %.2f phys %.2f scale %.2f draws %d burn %d state %s" % [s[1], n, worst / 1000.0, cpu / n, gpu / n, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, v2.scaling_3d_scale, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), sim.burn_cells, state])
 	print("PERF done")
-	if not vr: get_tree().quit()
+	if not vr: leave()

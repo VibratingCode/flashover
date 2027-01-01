@@ -171,27 +171,41 @@ func _draw() -> void:
 		draw_string(_f, Vector2(16, ly), "LINE", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, INK)
 		draw_string(_f, Vector2(0, ly), "not in hand", HORIZONTAL_ALIGNMENT_RIGHT, w - 16, 18, Color(0.45, 0.48, 0.5))
 
+	# How much of the bed is on the ground. The line stops you dead at its full
+	# length, so this is the reading that says whether the back bedroom is in reach.
+	if p.hose:
+		var hy := ly + 32.0
+		var out_m: float = p.hose.length
+		var cap_m: float = p.hose.max_len
+		var hv := clampf(out_m / maxf(cap_m, 1.0), 0.0, 1.0)
+		var hc := red if hv > 0.965 else (AMBER if hv > 0.85 else PAPER)
+		draw_string(_f, Vector2(16, hy), "HOSE OUT", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, INK)
+		draw_string(_f, Vector2(0, hy), "%d / %d m" % [int(round(out_m)), int(cap_m)], HORIZONTAL_ALIGNMENT_RIGHT, w - 16, 19, hc)
+		draw_rect(Rect2(16, hy + 7, w - 32.0, 5), DEAD)
+		draw_rect(Rect2(16, hy + 7, (w - 32.0) * hv, 5), Color(0.74, 0.64, 0.36) if hv <= 0.85 else hc)
+		draw_rect(Rect2(16, hy + 7, w - 32.0, 5), Color(0, 0, 0, 0.5), false, 1.0)
+
 	# -------------------------------------------------------- the job itself
 	var total: int = g.victims.size()
 	var got: int = g.saved
-	_row(272, "RESCUED", ("%d of %d" % [got, total]) if total > 0 else "none reported",
+	_row(312, "RESCUED", ("%d of %d" % [got, total]) if total > 0 else "none reported",
 			GREEN if (total > 0 and got >= total) else PAPER, 21)
 	if total > 1:
 		# one pip a person, filled as they come out; pointless when there is only one
 		for i in mini(total, 8):
-			draw_circle(Vector2(132.0 + i * 16.0, 266), 4.5, GREEN if i < got else Color(0.22, 0.24, 0.26))
-	_row(304, "FIRE", str(g.fire_word()), PAPER, 21)
+			draw_circle(Vector2(132.0 + i * 16.0, 306), 4.5, GREEN if i < got else Color(0.22, 0.24, 0.26))
+	_row(344, "FIRE", str(g.fire_word()), PAPER, 21)
 
 	# ------------------------------------------------- how much is left of it
 	var inv: float = clampf(float(g.involved), 0.0, 1.0)
 	var warn: bool = inv > 0.72 and g.collapse <= 0.0
-	draw_string(_f, Vector2(16, 336), "BUILDING", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, INK)
+	draw_string(_f, Vector2(16, 376), "BUILDING", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, INK)
 	if warn:
-		draw_string(_f, Vector2(0, 336), "it is going to go", HORIZONTAL_ALIGNMENT_RIGHT, w - 16, 15,
+		draw_string(_f, Vector2(0, 376), "it is going to go", HORIZONTAL_ALIGNMENT_RIGHT, w - 16, 15,
 				Color(1.0, 0.4, 0.2) if _blink(1.0) else Color(0.6, 0.3, 0.2))
 	var sx := 16.0
 	var sw := w - 32.0
-	draw_rect(Rect2(sx, 342, sw, 7), DEAD)
+	draw_rect(Rect2(sx, 382, sw, 7), DEAD)
 	if inv > 0.004:
-		draw_rect(Rect2(sx, 342, sw * inv, 7), Color(1.0, 0.45, 0.12).lerp(Color(1.0, 0.12, 0.08), inv))
-	draw_rect(Rect2(sx, 342, sw, 7), Color(0, 0, 0, 0.5), false, 1.0)
+		draw_rect(Rect2(sx, 382, sw * inv, 7), Color(1.0, 0.45, 0.12).lerp(Color(1.0, 0.12, 0.08), inv))
+	draw_rect(Rect2(sx, 382, sw, 7), Color(0, 0, 0, 0.5), false, 1.0)

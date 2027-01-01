@@ -36,7 +36,7 @@ const SHOTS := [
 	"pop0", "pop1", "pop2", "pop3", "crack0", "crack1", "crack2", "crack3",
 	"flashover", "rollover", "vent",
 	"steam_burst0", "steam_burst1", "steam_burst2",
-	"gear0", "gear1", "gear2", "reg_click",
+	"gear0", "gear1", "gear2", "reg_click", "hose_drag",
 	"step0", "step1", "step2", "step3", "step4", "step5",
 	"step_soft0", "step_soft1", "step_soft2", "step_soft3",
 	"door_open", "door_close", "door_locked", "door_force", "garage",

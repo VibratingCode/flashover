@@ -33,9 +33,24 @@ var clutter := 0.0        # 0 is a tidy, open house; 1 is hoarded to the ceiling
 ## Burning liquid on this call: {room, at = [x0, z0, x1, z1], drums = [[x, z, turns, lying]], cans = [[x, z, turns]]},
 ## all in house metres. It is laid before the clutter so nothing is stacked in it.
 var spills: Array = []
+var cars: Array = []           # each: {at = [x, z], yaw = degrees, color = Color, room = "" for outdoors, hot = bool}
+var car_xf: Array = []         # where each ended up, for whatever watches them burn
+var site := false              # a public building: flat roof, a forecourt, strip lights
 
 
+static var _plans := {}
+
+
+## Every building there is a call to: the houses below, and the public
+## buildings in sites.gd.
 static func plans() -> Dictionary:
+	if _plans.is_empty():
+		_plans = _homes()
+		_plans.merge(Sites.plans())
+	return _plans
+
+
+static func _homes() -> Dictionary:
 	return {
 		"two_storey": {
 			size = Vector2(14, 10), floors = 2, siding = Color(0.56, 0.6, 0.6), skin = 2, trim = Color(0.86, 0.85, 0.81), roof = Color(0.2, 0.2, 0.22), door = Color(0.38, 0.08, 0.06),
@@ -181,7 +196,7 @@ static func plans() -> Dictionary:
 func bat(k: String) -> MeshBatch:
 	if not batches.has(k):
 		batches[k] = MeshBatch.new()
-		batches[k].ext = 1.0 if k in ["skin", "roof"] else 0.0
+		batches[k].ext = 1.0 if k in ["skin", "roof", "yard"] else 0.0
 	batches[k].at(Transform3D.IDENTITY)
 	return batches[k]
 
@@ -194,6 +209,8 @@ func build(which: String, sd: int) -> void:
 	fh = float(plan.get("fh", FH))
 	fc = int(round(fh * 4.0))
 	origin = Vector3(-size.x * 0.5, 0, -5.0 if size.y > 9.5 else -4.5)
+	site = plan.get("site", false)
+	if site: origin.z = 5.0 - size.y      # a public building keeps its front on the same line; the depth goes back
 	body = StaticBody3D.new()
 	add_child(body)
 	sim.begin_layout()
@@ -226,12 +243,14 @@ func build(which: String, sd: int) -> void:
 	_linings(g0, gs)
 	for r in rooms: _room(r)
 	for o in plan.openings: _opening(o, g0)
+	for f in plan.get("fascias", []): _fascia(f)
 	if plan.stairs.size.x > 0.0:
 		for f in range(-below, floors - 1): _stairs(plan.stairs, f)
 	_exterior()
 	_roof(g0, gs)
 	_furnish(which, sd)
 	for sp in spills: _spill(sp, sd)
+	for c in cars: _car(c, sd)
 	if clutter > 0.01: _clutter(sd)
 	for k in batches:
 		if batches[k].empty(): continue
@@ -265,6 +284,9 @@ func _linings(g0: Vector3i, gs: Vector3i) -> void:
 
 ## How high the roof covering is over a point, or -INF away from the house.
 func roof_y(p: Vector3) -> float:
+	if site:
+		if p.x < origin.x - W or p.x > origin.x + size.x + W or p.z < origin.z - W or p.z > origin.z + size.y + W: return -INF
+		return fh * floors + 0.16
 	if p.x < origin.x - 0.35 or p.x > origin.x + size.x + 0.35 or p.z < origin.z - 0.6 or p.z > origin.z + size.y + 0.6: return -INF
 	return fh * floors - 0.02 + size.y * 0.26 - absf(p.z - (origin.z + size.y * 0.5)) * 0.52
 
@@ -411,6 +433,21 @@ func _room(r: Dictionary) -> void:
 	var c := origin + Vector3(rc.get_center().x, y1, rc.get_center().y)
 	if hole.size.x > 0.0: c.x -= 0.5
 	if r.name == "garage": c.z += 1.6
+	if site:
+		# a public building is lit by rows of strip fittings, one every four metres or so
+		var nx := maxi(1, int(round(rc.size.x / 4.2)))
+		var nz := maxi(1, int(round(rc.size.y / 4.2)))
+		var dim: float = {"boiler room": 0.5, "plant room": 0.5, "store": 0.6, "linen store": 0.6, "oxygen store": 0.6, "stock room": 0.7, "sluice": 0.7, "toilets": 0.8}.get(r.name, 1.0)
+		var along_x := rc.size.x >= rc.size.y
+		for iz in nz:
+			for ix in nx:
+				var at := origin + Vector3(rc.position.x + rc.size.x * (ix + 0.5) / nx, y1, rc.position.y + rc.size.y * (iz + 0.5) / nz)
+				if hole.size.x > 0.0 and hole.grow(0.3).has_point(Vector2(at.x - origin.x, at.z - origin.z)): at.x -= 1.2
+				var sz := Vector3(1.24, 0.05, 0.16) if along_x else Vector3(0.16, 0.05, 1.24)
+				m.use(Color(0.78, 0.78, 0.76), 0, 0.4, 0.3).box(at - Vector3(0, 0.025, 0), sz + Vector3(0.06, 0.0, 0.06), 0.008)
+				m.use(Color(0.92, 0.95, 1.0), 21, 0.5, 0.0, 2.6).box(at - Vector3(0, 0.055, 0), sz * Vector3(0.96, 0.4, 0.75), 0.008)
+				lamps.append([at - Vector3(0, 0.2, 0), rooms.find(r), dim])
+		return
 	m.use(Color(0.5, 0.5, 0.5), 0, 0.3, 0.9).cyl(c - Vector3(0, 0.015, 0), 0.17, 0.03, 24)
 	m.use(Color(1.0, 0.86, 0.66), 21, 0.6, 0.0, 2.4).cyl(c - Vector3(0, 0.05, 0), 0.14, 0.05, 24, 0.15)
 	# every room has a ceiling light; the small and the rough ones get a dimmer bulb
@@ -655,7 +692,7 @@ func _exterior() -> void:
 	m.use(plan.trim, 0, 0.5)
 	for x in [-W - 0.01, size.x + W + 0.01]:
 		for z in [-W - 0.01, size.y + W + 0.01]:
-			m.box(origin + Vector3(x, top * 0.5 + 0.1, z), Vector3(0.12, top - 0.2, 0.12), 0.006)
+			if not site: m.box(origin + Vector3(x, top * 0.5 + 0.1, z), Vector3(0.12, top - 0.2, 0.12), 0.006)
 	if floors > 1:
 		for z in [-W - 0.015, size.y + W + 0.015]: m.box(origin + Vector3(size.x * 0.5, fh, z), Vector3(size.x + 0.3, 0.2, 0.04), 0.006)
 		for x in [-W - 0.015, size.x + W + 0.015]: m.box(origin + Vector3(x, fh, size.y * 0.5), Vector3(0.04, 0.2, size.y + 0.3), 0.006)
@@ -663,6 +700,14 @@ func _exterior() -> void:
 	var fd: Array = plan.openings[0]
 	var px: float = origin.x + fd[4]
 	var pz := origin.z + size.y + W
+	if site:
+		var way := entrance()
+		_entrance(m, origin.x + way.x, pz, way.y)
+		m.use(Color(0.45, 0.46, 0.47), 0, 0.4, 0.6)
+		m.box(origin + Vector3(size.x + W + 0.1, 1.4, 0.7), Vector3(0.16, 0.5, 0.34), 0.012)
+		m.tube(origin + Vector3(size.x + W + 0.08, 0.0, 1.15), origin + Vector3(size.x + W + 0.08, 0.62, 1.15), 0.02, 0.02)
+		m.use(Color(0.55, 0.45, 0.12), 0, 0.5, 0.3).box(origin + Vector3(size.x + W + 0.12, 0.72, 1.15), Vector3(0.18, 0.24, 0.26), 0.02)
+		return
 	m.use(Color(0.5, 0.49, 0.46), 10, 0.9).slab(Vector3(px - 1.3, 0, pz - 0.02), Vector3(px + 1.3, 0.05, pz + 1.7), 0.01)
 	_solid(Vector3(px - 1.3, -0.05, pz - 0.02), Vector3(px + 1.3, 0.05, pz + 1.7))
 	m.use(plan.trim, 0, 0.5)
@@ -687,11 +732,127 @@ func _exterior() -> void:
 	m.use(Color(0.55, 0.45, 0.12), 0, 0.5, 0.3).box(origin + Vector3(size.x + W + 0.12, 0.72, 1.15), Vector3(0.18, 0.24, 0.26), 0.02)
 
 
+## A shop's name on a board over its open front: [axis, plane, centre, width,
+## which side of the wall it is read from (+1 or -1), the name, the colour].
+func _fascia(f: Array) -> void:
+	var axis: int = f[0]
+	var side: float = f[4]
+	var w: float = f[3]
+	var off: float = float(f[1]) + side * (T + 0.03)
+	var at := origin + (Vector3(off, 2.45, f[2]) if axis == 0 else Vector3(f[2], 2.45, off))
+	var m := bat("room_hall")
+	m.at(Transform3D.IDENTITY)
+	m.use(f[6], 0, 0.45).box(at, Vector3(0.05, 0.32, w) if axis == 0 else Vector3(w, 0.32, 0.05), 0.008)
+	var l := Label3D.new()
+	l.text = f[5]
+	l.font_size = 96
+	var wide: float = ThemeDB.fallback_font.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 96).x
+	l.pixel_size = minf(0.0021, (w - 0.4) / maxf(wide, 1.0))
+	l.outline_size = 0
+	l.modulate = Color(0.92, 0.9, 0.84)
+	l.shaded = false
+	l.double_sided = false
+	l.position = at + (Vector3(side * 0.03, 0, 0) if axis == 0 else Vector3(0, 0, side * 0.03))
+	l.rotation.y = (PI * 0.5 * side) if axis == 0 else (0.0 if side > 0.0 else PI)
+	add_child(l)
+
+
+## Where the front entrance is along the front wall, and how wide: x is the
+## middle of it, y its width. A pair of doors side by side is one entrance.
+func entrance() -> Vector2:
+	var a: Array = plan.openings[0]
+	var lo: float = float(a[4]) - float(a[5]) * 0.5
+	var hi: float = float(a[4]) + float(a[5]) * 0.5
+	if plan.openings.size() > 1:
+		var b: Array = plan.openings[1]
+		if b[0] == "door" and b[2] == a[2] and is_equal_approx(float(b[3]), float(a[3])) and absf(float(b[4]) - float(a[4])) < 2.5:
+			lo = minf(lo, float(b[4]) - float(b[5]) * 0.5)
+			hi = maxf(hi, float(b[4]) + float(b[5]) * 0.5)
+	return Vector2((lo + hi) * 0.5, hi - lo)
+
+
+## The way into a public building: a flat canopy on steel posts over a paved
+## threshold, the name of the place over the doors, a lamp under it.
+func _entrance(m: MeshBatch, px: float, pz: float, dw: float) -> void:
+	var hw := maxf(1.9, dw * 0.5 + 1.2)
+	m.use(Color(0.55, 0.54, 0.5), 10, 0.9).slab(Vector3(px - hw, 0, pz - 0.02), Vector3(px + hw, 0.04, pz + 2.1), 0.01)
+	_solid(Vector3(px - hw, -0.05, pz - 0.02), Vector3(px + hw, 0.04, pz + 2.1))
+	m.use(Color(0.2, 0.22, 0.24), 0, 0.4, 0.7)
+	for s in [-1, 1]:
+		m.cyl(Vector3(px + s * (hw - 0.15), 1.3, pz + 1.9), 0.05, 2.6, 12)
+		_solid(Vector3(px + s * (hw - 0.15) - 0.05, 0, pz + 1.85), Vector3(px + s * (hw - 0.15) + 0.05, 2.6, pz + 1.95))
+	m.use(plan.trim, 0, 0.5).box(Vector3(px, 2.68, pz + 1.02), Vector3(hw * 2.0 + 0.2, 0.16, 2.1), 0.012)
+	m.use(Color(0.12, 0.13, 0.14), 0, 0.5, 0.4).box(Vector3(px, 2.78, pz + 1.02), Vector3(hw * 2.0 + 0.24, 0.04, 2.14), 0.006)
+	m.use(Color(1.0, 0.92, 0.8), 21, 0.5, 0.0, 3.0).box(Vector3(px, 2.58, pz + 1.0), Vector3(0.9, 0.03, 0.14), 0.004)
+	var name_of: String = plan.get("sign", "")
+	if name_of != "":
+		var board: Color = plan.get("sign_color", Color(0.08, 0.16, 0.3))
+		m.use(board, 0, 0.45).box(Vector3(px, 3.12, pz + 2.02), Vector3(hw * 2.0 + 0.2, 0.62, 0.06), 0.01)
+		var l := Label3D.new()
+		l.text = name_of
+		l.outline_modulate = Color(0, 0, 0, 0)
+		l.font_size = 96
+		var wide: float = ThemeDB.fallback_font.get_string_size(name_of, HORIZONTAL_ALIGNMENT_LEFT, -1, 96).x
+		l.pixel_size = minf(0.0034, (hw * 2.0 - 0.3) / maxf(wide, 1.0))
+		l.outline_size = 0
+		l.modulate = Color(0.9, 0.89, 0.84)
+		l.shaded = false
+		l.double_sided = false
+		l.position = Vector3(px, 3.12, pz + 2.056)
+		add_child(l)
+
+
 func gas_valve() -> Vector3:
 	return origin + Vector3(size.x + W + 0.25, 0.7, 1.15)
 
 
+## A flat roof: felt on a timber deck behind a brick parapet, with the
+## building's plant standing on it. The felt and the deck burn.
+func _flat_roof(g0: Vector3i, gs: Vector3i) -> void:
+	var m := bat("roof")
+	var y := fh * floors
+	var a := origin + Vector3(-W, y + 0.16, -W)
+	var b := origin + Vector3(size.x + W, y + 0.16, size.y + W)
+	m.use(plan.roof, 4, 0.95)
+	# laid in bays so that a hole burnt through one does not take the light off the rest
+	var bays := int(ceil(size.x / 4.0))
+	for i in bays:
+		var x0 := lerpf(a.x, b.x, float(i) / bays)
+		var x1 := lerpf(a.x, b.x, float(i + 1) / bays)
+		m.quad(Vector3(x0, a.y, b.z), Vector3(x0, a.y, a.z), Vector3(x1, a.y, a.z), Vector3(x1, a.y, b.z))
+	var k := bat("skin")
+	var top := y + 0.62
+	for side in 4:
+		var lo := Vector3(a.x, y - 0.02, a.z)
+		var hi := Vector3(b.x, top, b.z)
+		match side:
+			0: hi.x = a.x + 0.24
+			1: lo.x = b.x - 0.24
+			2: hi.z = a.z + 0.24
+			3: lo.z = b.z - 0.24
+		k.use(plan.siding, plan.skin, 0.75).slab(lo, hi, 0.0)
+		k.use(plan.trim, 0, 0.5).slab(Vector3(lo.x - 0.03, top, lo.z - 0.03), Vector3(hi.x + 0.03, top + 0.06, hi.z + 0.03), 0.008)
+		_solid(lo, hi + Vector3(0, 0.06, 0))
+	# plant: two condensers and a row of vent cowls, on frames over the walls below
+	var spots: Array = plan.get("plant", [])
+	for sp in spots:
+		var c := origin + Vector3(sp[0], y + 0.16, sp[1])
+		k.use(Color(0.2, 0.21, 0.22), 0, 0.5, 0.6)
+		for sx in [-1, 1]: k.box(c + Vector3(sx * 0.5, 0.1, 0), Vector3(0.08, 0.2, 0.9), 0.006)
+		k.use(Color(0.66, 0.67, 0.66), 0, 0.5, 0.5).box(c + Vector3(0, 0.62, 0), Vector3(1.2, 0.84, 0.8), 0.03)
+		k.use(Color(0.08, 0.08, 0.09), 0, 0.6, 0.3).cyl(c + Vector3(0, 1.05, 0), 0.3, 0.03, 20)
+		for i in 7: k.use(Color(0.3, 0.31, 0.32), 0, 0.5, 0.6).box(c + Vector3(-0.61, 0.32 + i * 0.09, 0), Vector3(0.012, 0.05, 0.7), 0.0)
+		_solid(c + Vector3(-0.6, 0, -0.45), c + Vector3(0.6, 1.05, 0.45))
+	for z in range(-1, gs.z / 2 + 1):
+		var cy := int((y + 0.1) / 0.25) + sim.dug
+		for x in range(-1, gs.x / 2 + 1): sim.put_fuel(Vector3i(g0.x / 2 + x, cy, g0.z / 2 + z), 0.4, 360.0, 0.65, 1.0)
+	_solid(Vector3(origin.x, y - 0.05, origin.z), Vector3(origin.x + size.x, y + 0.15, origin.z + size.y))
+
+
 func _roof(g0: Vector3i, gs: Vector3i) -> void:
+	if site:
+		_flat_roof(g0, gs)
+		return
 	var m := bat("roof")
 	var y := fh * floors - 0.02
 	var ov := 0.6
@@ -740,15 +901,33 @@ func _roof(g0: Vector3i, gs: Vector3i) -> void:
 ## Fuel on the floor, and what it came out of. The pool is drawn as a run of
 ## overlapping puddles, never a rectangle, and every cell under it is liquid
 ## fuel: it lights from a spark, burns for minutes, and water will not hold it.
+func _car(c: Dictionary, sd: int) -> void:
+	var rn: String = c.get("room", "")
+	var y: float = room_named(rn).floor * fh if rn != "" else 0.0
+	var p := Props.new()
+	p.sim = sim
+	p.body = body
+	p.pid = 60000 + car_xf.size()
+	p.rng.seed = sd * 13 + car_xf.size()
+	p.b = bat("room_" + rn if rn != "" else "yard")
+	p.t = Transform3D(Basis(Vector3.UP, deg_to_rad(float(c.get("yaw", 0.0)))), origin + Vector3(c.at[0], y + 0.02, c.at[1]))
+	p.pid += 1
+	p.b.at(p.t)
+	p.car(c.get("color", Color(0.16, 0.2, 0.26)), bool(c.get("hot", false)))
+	car_xf.append(p.t)
+
+
 func _spill(sp: Dictionary, sd: int) -> void:
-	var r := room_named(sp.room)
+	var rn: String = sp.get("room", "")
+	var out: bool = rn == ""
+	var r: Dictionary = room_named(rn) if not out else {floor = 0}
 	var y: float = r.floor * fh
 	var p := Props.new()
 	p.sim = sim
 	p.body = body
 	p.pid = 50000
 	p.rng.seed = sd * 31 + 5
-	p.b = bat("room_" + str(sp.room))
+	p.b = bat("yard" if out else "room_" + rn)
 	for d in sp.get("drums", []):
 		p.place(origin + Vector3(d[0], y + 0.02, d[1]), int(d[2]))
 		p.drum([Color(0.1, 0.16, 0.3), Color(0.5, 0.06, 0.04), Color(0.1, 0.1, 0.1), Color(0.12, 0.28, 0.16)][p.rng.randi() % 4], bool(d[3]))
@@ -758,7 +937,7 @@ func _spill(sp: Dictionary, sd: int) -> void:
 	var a: Array = sp.at
 	var lo := Vector2(a[0], a[1])
 	var hi := Vector2(a[2], a[3])
-	var m := bat("room_" + str(sp.room))
+	var m := bat("yard" if out else "room_" + rn)
 	m.at(Transform3D.IDENTITY)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = sd * 17 + 3
@@ -805,7 +984,8 @@ func _furnish(which: String, sd: int) -> void:
 		go.call("laundry", 11.0, 0.45, 0); p.washer()
 		go.call("laundry", 13.4, 0.42, 0); p.counter(1.0, true)
 		go.call("laundry", 13.6, 2.6, 1); p.boxes()
-		go.call("garage", 11.6, 6.9, 0); p.car(Color(0.12, 0.19, 0.3))
+		if not cars.any(func(c): return c.get("room", "") == "garage"):
+			go.call("garage", 11.6, 6.9, 0); p.car(Color(0.12, 0.19, 0.3))
 		go.call("garage", 10.1, 3.95, 0); p.workbench()
 		go.call("garage", 8.95, 7.4, 3); p.bookcase(1.6, 1.8)
 		go.call("garage", 13.6, 5.2, 1); p.boxes()
@@ -837,6 +1017,8 @@ func _furnish(which: String, sd: int) -> void:
 		go.call("kids' room", 11.2, 6.4, 0); p.rug(2.2, 1.8, Color(0.25, 0.36, 0.5)); p.toys()
 		go.call("kids' room", 13.72, 5.6, 1); p.dresser(1.0)
 		go.call("kids' room", 11.25, 9.92, 2); p.curtains(2.0, 1.25, 0.75)
+	elif Sites.has(which):
+		Sites.furnish(self, which, p, go)
 	elif which == "terrace":
 		# ground: front room, back room knocked through to it, kitchen behind
 		go.call("living", 0.55, 8.8, 3); p.sofa(1.8)

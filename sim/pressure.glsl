@@ -20,3 +20,4 @@ void main() {
 	float p = (s - imageLoad(RHS, c).r * 0.25) / (w + 0.0005);
 	imageStore(P1, c, vec4(p));
 }
+

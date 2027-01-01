@@ -3,7 +3,7 @@ config_version=5
 
 [application]
 config/name="Flashover"
-config/version="0.5.0-beta"
+config/version="0.6.0-beta"
 config/icon="res://icon.png"
 config/description="First-person structural firefighting simulator"
 run/main_scene="res://main.tscn"
@@ -49,6 +49,10 @@ shaders/enabled=true
 sim_o={
 "type": "vec3",
 "value": Vector3(-9, 0, -7)
+}
+sim_s={
+"type": "vec3",
+"value": Vector3(18, 7, 14)
 }
 lamp_pos={
 "type": "vec3",

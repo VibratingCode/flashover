@@ -135,7 +135,7 @@ func pad_run():
 	player.global_position = street.hydrant_pos + Vector3(-1.2, 0.1, 0); await secs(0.4); aim(street.hydrant_pos + Vector3(0, 0.75, 0)); await secs(0.2); print("PAD prompt ", player.prompt); await btn(JOY_BUTTON_A, 3.4); print("PAD hydrant ", hydrant_on)
 	await btn(JOY_BUTTON_START); print("PAD paused ", state, " on ", sel()); await snap("pause"); await btn(JOY_BUTTON_B); print("PAD B resumes ", state, " standing ", not player.pad_crouch)
 	await btn(JOY_BUTTON_START); await btn(JOY_BUTTON_A); print("PAD A resumes ", state)
-	finish("command"); await secs(1.2); print("PAD results on ", sel()); await snap("results"); get_tree().quit()
+	finish("command"); await secs(1.2); print("PAD results on ", sel()); await snap("results"); leave()
 func seat(): # where is it burning? one view of the seat of the fire early, one later, and one from the doorway
 	while state != "menu": await frames(1)
 	await start(int(a.mission)); _go(); await secs(0.8); player.hp = 1.0
@@ -148,7 +148,7 @@ func seat(): # where is it burning? one view of the seat of the fire early, one 
 		var e: float = clock + float(t)
 		while clock < e: player.crouch = 0.4; player.hp = 1.0; player.heat = 0.0; aim(f); await frames(1)
 		await snap("seat%d" % int(t)); print("SEAT ", mission.id, " at ", bestp, " fire ", f, " burn ", sim.burn_cells)
-	get_tree().quit()
+	leave()
 func cool(): # same view: fire, spray landing, and after
 	while state != "menu": await frames(1)
 	await start(1); _go(); await secs(1.0)
@@ -158,7 +158,7 @@ func cool(): # same view: fire, spray landing, and after
 	player.hp = 1.0; await snap("cool0"); print("COOL before ", sim.sample(tgt))
 	player.auto_fire = true
 	for i in 3: await secs(0.8); player.hp = 1.0; player.heat = 0.2; await snap("cool%d" % (i + 1)); print("COOL spray ", sim.sample(tgt), " hiss ", fx.hiss, " burn ", sim.burn_cells)
-	player.auto_fire = false; await secs(2.5); await snap("cool4"); print("COOL after ", sim.sample(tgt)); get_tree().quit()
+	player.auto_fire = false; await secs(2.5); await snap("cool4"); print("COOL after ", sim.sample(tgt)); leave()
 func drive_vr():
 	fake()
 	while state != "menu": await frames(1)
@@ -198,7 +198,7 @@ func drive_vr():
 	var h0 := player._head_yaw(); player.ctl[1].v.primary = Vector2(1, 0); await secs(0.2); player.ctl[1].v.primary = Vector2.ZERO; print("VR turned ", rad_to_deg(player._head_yaw() - h0))
 	player.head.position += Vector3(0.4, 0, 0); await secs(0.3); print("VR body follows ", (player.head.global_position - player.global_position) * Vector3(1,0,1))
 	player.ctl[0].bt.menu_button = true; await frames(4); player.ctl[0].bt.menu_button = false; print("VR pause ", state); await snap("vpause")
-	get_tree().quit()
+	leave()
 func drive():
 	if a.has("clut"): Missions.clutter_override = float(a.clut)
 	if vr: await drive_vr(); return
@@ -212,6 +212,28 @@ func drive():
 	if a.do == "press": await press(); return
 	if a.do == "goals": await goals(); return
 	if a.do == "people": await people_test(); return
+	if a.do == "cast": await cast_test(); return
+	if a.do == "shop": await shop_test(); return
+	if a.do == "orders": await orders_test(); return
+	if a.do == "walls": await walls_test(); return
+	if a.do == "ladder": await ladder_test(); return
+	if a.do == "wreck": await wreck_test(); return
+	if a.do == "site": await site_test(); return
+	if a.do == "carlook":
+		await start(int(a.get("mission", 0))); _go(); await secs(0.5)
+		sim.running = false
+		var mb := MeshBatch.new()
+		mb.ext = 1.0
+		var cols := [Color(0.5, 0.05, 0.04), Color(0.12, 0.19, 0.3), Color(0.75, 0.76, 0.78)]
+		for i in 3:
+			mb.at(Transform3D(Basis(Vector3.UP, 0.5 + i * 1.3), Vector3(-5.0 + i * 5.0, 0.02, 9.5)))
+			mb.model("car", cols[i])
+		level.add_child(mb.instance(Looks.surf))
+		player.global_position = Vector3(-7.5, 0.1, 12.5); await frames(3); aim(Vector3(-5.0, 0.7, 9.5)); await frames(8); await snap("car_a")
+		player.global_position = Vector3(-1.5, 0.1, 12.8); await frames(3); aim(Vector3(0.0, 0.6, 9.5)); await frames(8); await snap("car_b")
+		player.global_position = Vector3(7.5, 0.1, 6.6); await frames(3); aim(Vector3(5.0, 0.6, 9.5)); await frames(8); await snap("car_c")
+		leave()
+		return
 	if a.do == "look": await look_plan(); return
 	if a.do == "stair": await stair_test(); return
 	if a.do == "fit": await fit_test(); return
@@ -225,6 +247,7 @@ func drive():
 	if a.do == "probe": await probe_test(); return
 	if a.do == "layer": await layer_test(); return
 	if a.do == "perf": await perf_test(); return
+	if a.do == "pull": await pull_test(); return
 	if a.do == "doors": await doors_test(); return
 	if a.do == "shot": await shot_test(); return
 	if a.do == "tap": await tap_test(); return
@@ -269,7 +292,7 @@ func drive():
 	await secs(0.5); player.global_position = Vector3(5.0, 0.1, 13.2); aim(street.hydrant_pos + Vector3(-1.5,0,1.0)); await secs(0.4); await snap("hydrant")
 	pause(); await frames(3); await snap("pause"); _resume(); await frames(3)
 	finish("command"); await secs(1.2); await snap("results"); stat("end")
-	get_tree().quit()
+	leave()
 
 func clear(p: Vector3, q: Vector3) -> bool:
 	var r := PhysicsRayQueryParameters3D.create(p, q, 1); var h := get_world_3d().direct_space_state.intersect_ray(r)
@@ -303,7 +326,7 @@ func bot():
 		if clock > 25.0 and shots == 0: shots = 1; await snap("bot25")
 		cold = 0.0 if sim.burn_cells > 0 else cold + 1.5
 		if clock > 30.0 and cold > 12.0: print("BOT fire out at ", clock - cold); break
-	stat("bot end"); print("windows broken ", _broken(), " vents ", house.vents, " used ", _used); await secs(2.5); await snap("botend"); get_tree().quit()
+	stat("bot end"); print("windows broken ", _broken(), " vents ", house.vents, " used ", _used); await secs(2.5); await snap("botend"); leave()
 
 var pk := -99.0; var pk_t := {}
 func _process(dt):
@@ -316,7 +339,7 @@ func loud():
 	await secs(1.0); print("LOUD menu peak dB ", pk)
 	await start(2); _go(); await secs(6.0); print("LOUD arrival ", pk_t)
 	pk = -99.0; for i in 6: sfx.play_at("boom", player.head.global_position + Vector3(0,0,-1), 4.0); sfx.play_at("glass", player.head.global_position, 4.0)
-	await secs(1.5); print("LOUD six blasts at arm's length ", pk); get_tree().quit()
+	await secs(1.5); print("LOUD six blasts at arm's length ", pk); leave()
 
 func draft():
 	while state != "menu": await frames(1)
@@ -327,14 +350,14 @@ func draft():
 		await secs(1.0); top = maxf(top, sim.flame_total)
 		if i in [1,3,6]: await snap("d%d" % i)
 		print("DRAFT +%.1f flame %.1f peak %.1f burn %d T %d heat %.2f hp %.2f %s" % [clock-t0, sim.flame_total, top, sim.burn_cells, player.here.t, player.heat, player.hp, cap_label.text])
-	get_tree().quit()
+	leave()
 func dark():
 	while state != "menu": await frames(1)
 	await start(1); _go(); await secs(1.3); var i := 0
 	for r in ["living", "hall"]:
 		player.global_position = house.room_point(r, 0.5, 0.5, 0.1); player.auto_fire = true; await secs(2.5 if r == "hall" else 5.0); await snap("std_" + r); stat(r)
 		player.crouch = 1.0; await secs(1.0); player.crouch = 1.0
-	get_tree().quit()
+	leave()
 func nozzle(): # the 64 clicks, the hydraulics, and what the water takes out of the fire
 	while state != "menu": await frames(1)
 	await start(0); _go(); await secs(1.0)
@@ -366,7 +389,7 @@ func nozzle(): # the 64 clicks, the hydraulics, and what the water takes out of 
 		player.auto_fire = false
 		await secs(2.0)
 		print("   after: cells %d  room %4.0f C  heat on me %.2f" % [sim.burn_cells, sim.sample(tgt).t, player.heat])
-	get_tree().quit()
+	leave()
 func crew_test():
 	while state != "menu": await frames(1)
 	await start(int(a.get("mission", 1))); _go(); await secs(1.2)
@@ -401,7 +424,7 @@ func crew_test():
 	crew.order("down"); crew.order("down"); print("CREW pump ", pump_bar)
 	crew.order("with"); await secs(2.0); print("CREW back ", crew.job)
 	print("BODY work %.0f L/min air %.0f L (%.0f min) skin %.1f effort %.2f" % [player.work, player.air_l, player.air_l / maxf(player.work, 8.0), player.skin, player.effort])
-	get_tree().quit()
+	leave()
 
 
 ## Pictures of the new nozzle dial, the radio list and the gauges.
@@ -641,6 +664,884 @@ func people_test() -> void:
 		print(line)
 
 
+## Everybody who can turn up on a call, lined up on the street in daylight and
+## put through every pose, so the models and their joints can be looked at.
+## The crew keep the rules you keep. Every physics tick, each crew member's
+## trunk is tested against the building: in a wall, in furniture or in a shut
+## door is a fault, and so is being on the far side of a locked door that
+## nobody has forced. They also have to get the work done. Run with ghost=1
+## to see this check fail: that moves them the old way, as points.
+var _trace_s := -1
+var _deep: Crew = null
+var _deep_n := 0
+var _wall_bad := 0
+var _wall_through := 0
+var _wall_seen := {}
+var _wall_side := {}
+func _wall_tick() -> void:
+	if state != "play" or house == null: return
+	if _deep != null and _deep_n > 0:
+		_deep_n -= 1
+		var c: Crew = _deep
+		var nx: Vector3 = c._path[c._pi] if c._pi < c._path.size() else c._target
+		print("    tick %s pi %d/%d next %s vel %s floor %s fl %s job %s tgt %s" % [str(c.global_position.snapped(Vector3(0.01, 0.01, 0.01))), c._pi, c._path.size(), str(nx.snapped(Vector3(0.01, 0.01, 0.01))), str(c.velocity.snapped(Vector3(0.1, 0.1, 0.1))), c.is_on_floor(), not c._fl.is_empty(), c.job, str(c._target.snapped(Vector3(0.1, 0.1, 0.1)))])
+	var space := get_viewport().get_world_3d().direct_space_state
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.13
+	cap.height = 0.9
+	for c: Crew in [crew, crew2]:
+		if c == null: continue
+		var q := PhysicsShapeQueryParameters3D.new()
+		q.shape = cap
+		q.transform = Transform3D(Basis(), c.global_position + Vector3(0, 1.0, 0))
+		q.collision_mask = 1
+		var hit := space.intersect_shape(q, 2)
+		if not hit.is_empty():
+			_wall_bad += 1
+			var n := str(hit[0].collider.name)
+			if not _wall_seen.has(n):
+				_wall_seen[n] = true
+				print("WALLS %s is inside %s at %s, doing %s%s" % ["crew" if c == crew else "crew2", n, str(c.global_position.snapped(Vector3(0.1, 0.1, 0.1))), c.job, " (on the stairs)" if not c._fl.is_empty() else ""])
+		for d: Door in house.doors:
+			var rel: Vector3 = d.global_transform.affine_inverse() * (c.global_position + Vector3(0, 1.0, 0))
+			var key := [c, d]
+			var side := signf(rel.z)
+			if d.locked and not d.broken and _wall_side.has(key) and _wall_side[key] != side and side != 0.0 and absf(rel.x) < 1.2 and absf(rel.y) < 2.2:
+				_wall_through += 1
+				print("WALLS %s went through the locked %s door at %s" % ["crew" if c == crew else "crew2", d.kind, str(d.global_position.snapped(Vector3(0.1, 0.1, 0.1)))])
+			if side != 0.0: _wall_side[key] = side
+
+
+func walls_test() -> void:
+	while state != "menu": await frames(1)
+	Crew.ghost = a.has("ghost")
+	dept.owned = ["tic", "era_career", "crew"]
+	var which: int = int(a.get("mission", 1))
+	await start(which); _go(); await secs(0.5)
+	sim.running = not a.has("cold")          # cold=1: the house without the fire, so the walk is the only thing tested
+	var locked := 0
+	for d: Door in house.doors: if d.locked: locked += 1
+	print("WALLS call %d %s: %d doors, %d locked, %d people, crew %s" % [which, mission.id, house.doors.size(), locked, victims.size(), "two" if crew2 else "one"])
+	get_tree().physics_frame.connect(_wall_tick)
+	player.hp = 1.0
+	var lead := func(vs: int) -> void:
+		# people on another storey: lead the crew there, as you would, by going there yourself
+		var here: int = crew._storey(player.global_position.y)
+		if vs == here: return
+		var fi: int = (vs - 1 if vs > here else vs) + house.below
+		var at: Vector3 = house.flights[fi][1 if vs > here else 0]
+		player.global_position = at + Vector3(0, 0.1, 0)
+		crew.order("with")
+		if crew2: crew2.order("with")
+		var w := 0.0
+		while w < 45.0:
+			await secs(1.0)
+			w += 1.0
+			player.hp = 1.0; player.burns = 0.0; player.cohb = 0.0; player.skin = 37.0
+			if a.has("trace") and int(w) % 4 == 0:
+				for c: Crew in [crew, crew2]:
+					if c == null: continue
+					var hits := []
+					for i in c.get_slide_collision_count():
+						var o: Object = c.get_slide_collision(i).get_collider()
+						var own = o.get_meta("owner_node", null) if o else null
+						hits.append("%s%s n%s at %s" % [o.name if o else "?", (" (door " + str(own.get("kind")) + (" locked" if own.get("locked") else "") + ")") if own is Door else "", str(c.get_slide_collision(i).get_normal().snapped(Vector3(0.01, 0.01, 0.01))), str(c.get_slide_collision(i).get_position().snapped(Vector3(0.01, 0.01, 0.01)))])
+					var nx: Vector3 = c._path[c._pi] if c._pi < c._path.size() else c._target
+					if int(w) == 12:
+						for d: Door in house.doors: if d.reach(c.global_position + Vector3(0, 1, 0)) < 2.0: print("    door %s at %s open %.2f locked %s broken %s layer %d reach %.2f" % [d.kind, str(d.global_position.snapped(Vector3(0.01, 0.01, 0.01))), d.open, d.locked, d.broken, d.body.collision_layer, d.reach(c.global_position + Vector3(0, 1, 0))])
+					print("  LEAD w%02d %s %s at %s next %s pi %d/%d fl %s leg %d against %s" % [int(w), "A" if c == crew else "B", c.job, str(c.global_position.snapped(Vector3(0.01, 0.01, 0.01))), str(nx.snapped(Vector3(0.01, 0.01, 0.01))), c._pi, c._path.size(), str(c._fl), c._leg, hits])
+			if crew._storey(crew.global_position.y) == vs and (crew2 == null or crew2._storey(crew2.global_position.y) == vs): break
+		print("WALLS led the crew to storey %d in %d s: crew at %s%s" % [vs, int(w), str(crew.global_position.snapped(Vector3(0.1, 0.1, 0.1))), (", " + str(crew2.global_position.snapped(Vector3(0.1, 0.1, 0.1)))) if crew2 else ""])
+	var next_storey := func() -> int:
+		for v: Victim in victims: if v.state == "down": return crew._storey(v.global_position.y)
+		return crew._storey(player.global_position.y)
+	if not house.flights.is_empty(): await lead.call(next_storey.call())
+	crew.order("search")
+	if crew2: crew2.order("search")
+	var t := 0.0
+	var top := float(a.get("max", "150"))
+	var rooms := {}
+	var back := {}
+	var led := 0.0
+	while t < top and state == "play":
+		await secs(1.0)
+		t += 1.0
+		player.hp = 1.0; player.burns = 0.0; player.cohb = 0.0; player.skin = 37.0
+		for c: Crew in [crew, crew2]:
+			if c == null: continue
+			if c._room >= 0:
+				if a.has("paths") and not rooms.has(c._room): print("  PATH to %s (%s): %s" % [house.rooms[c._room].name, str(c._target.snapped(Vector3(0.1, 0.1, 0.1))), str(Array(c._path).map(func(q): return str(Vector2(q.x, q.z).snapped(Vector2(0.1, 0.1)))))])
+				rooms[c._room] = true
+			# on a floor that is searched they come back to you. If somebody is still
+			# down on this storey, send them round again; if not, wait for the other
+			# one and take them both to the storey where somebody is.
+			if c.job == "with" and t - led > 6.0:
+				back[c] = true
+				if next_storey.call() == crew._storey(player.global_position.y) and int(t) % 9 == 0: c.order("search"); back.erase(c)
+		var idle: bool = back.has(crew) and (crew2 == null or back.has(crew2))
+		if idle and not house.flights.is_empty() and next_storey.call() != crew._storey(player.global_position.y):
+			await lead.call(next_storey.call())
+			crew.order("search")
+			if crew2: crew2.order("search")
+			back.clear()
+			led = t
+		if a.has("cold"):
+			crew._hp = 1.0
+			if crew2: crew2._hp = 1.0
+		if a.has("trace") and int(t) % 2 == 0 and int(t) != _trace_s:
+			_trace_s = int(t)
+			for c: Crew in [crew, crew2]:
+				if c == null: continue
+				var rn: String = house.rooms[c._room].name if c._room >= 0 else "-"
+				print("  t%02d %s %-6s room %-12s at %s -> %s  path %d/%d floor %s stuck %.1f" % [int(t), "A" if c == crew else "B", c.job, rn, str(c.global_position.snapped(Vector3(0.1, 0.1, 0.1))), str(c._target.snapped(Vector3(0.1, 0.1, 0.1))), c._pi, c._path.size(), c.is_on_floor(), c._stuck])
+		if a.has("trace"):
+			for c: Crew in [crew, crew2]:
+				if c == null or c._stuck < 1.0: continue
+				if a.has("deep") and _deep == null and c.velocity.length() > 0.3:
+					_deep = c
+					_deep_n = 36
+				var hits := []
+				for i in c.get_slide_collision_count():
+					var k := c.get_slide_collision(i)
+					var o: Object = k.get_collider()
+					var own = o.get_meta("owner_node", null) if o else null
+					hits.append("%s%s n%s at %s" % [o.name if o else "?", (" (" + str(own.get_class()) + " " + str(own.get("kind")) + ")") if own else "", str(k.get_normal().snapped(Vector3(0.1, 0.1, 0.1))), str(k.get_position().snapped(Vector3(0.01, 0.01, 0.01)))])
+				var nx: Vector3 = c._path[c._pi] if c._pi < c._path.size() else c._target
+				print("  STUCK %s at %s  next %s  vel %s  against %s" % ["A" if c == crew else "B", str(c.global_position.snapped(Vector3(0.01, 0.01, 0.01))), str(nx.snapped(Vector3(0.01, 0.01, 0.01))), str(c.velocity.snapped(Vector3(0.1, 0.1, 0.1))), hits])
+		if victims.size() > 0 and saved + lost >= victims.size(): break
+	var forced := 0
+	for d: Door in house.doors: if d.broken: forced += 1
+	print("WALLS after %d s: %d ticks inside something, %d times through a locked door, %d doors forced, %d of %d rooms visited, %d of %d people out" % [int(t), _wall_bad, _wall_through, forced, rooms.size(), house.rooms.size(), saved, victims.size()])
+	for v: Victim in victims:
+		if v.state == "safe": continue
+		var at: Vector3 = v.global_position
+		var near := []
+		for c: Crew in [crew, crew2]:
+			if c == null: continue
+			near.append("%s %s %.1f m away at %s, told %s, sees %s, beside %s" % ["A" if c == crew else "B", c.job, c.global_position.distance_to(at), str(c.global_position.snapped(Vector3(0.1, 0.1, 0.1))), c._told.has(v), c._sees(v), str(c._beside(v).snapped(Vector3(0.1, 0.1, 0.1)))])
+		print("WALLS still in: %s, %s, in the %s at %s, hp %.2f; %s" % [v.label, v.state, v.room, str(at.snapped(Vector3(0.1, 0.1, 0.1))), v.hp, near])
+	var bad := 0
+	if _wall_bad > 0 or _wall_through > 0: bad += 1
+	if rooms.size() < 2: bad += 1; print("WALLS they hardly searched anything")
+	if a.has("cold") and victims.size() > 0 and saved < victims.size(): bad += 1; print("WALLS with no fire in the way they still did not get everybody out")
+	print("WALLS: ", "ALL GOOD" if bad == 0 else "%d WRONG" % bad)
+	leave(0 if bad == 0 else 1)
+
+
+## Ladders. The ground ladder is ordered to an upper window with the real keys,
+## carried round and raised; it is climbed with W, the glass is taken from the
+## top, the room is entered, and somebody is carried back down it. Windows you
+## can reach from the ground are refused. With kit=aerial, the turntable ladder.
+func ladder_test() -> void:
+	while state != "menu": await frames(1)
+	var bad := 0
+	var which := int(a.get("mission", 1))
+	var want_aerial: bool = a.get("kit", "") == "aerial"
+	dept.owned = ["crew", "ladder1"] + (["aerial"] if want_aerial else [])
+	if a.has("none"): dept.owned = ["crew"]
+	await start(which); _go(); await secs(0.5)
+	sim.running = false
+	var has_order := false
+	for o: Dictionary in crew.menu: if o.id == "ladder": has_order = true
+	if a.has("none"):
+		print("LADDER with no ladders bought: order on the card %s, aerial %s" % [has_order, aerial != null])
+		if has_order or aerial != null: bad += 1
+		print("LADDER: ", "ALL GOOD" if bad == 0 else "%d WRONG" % bad)
+		leave(0 if bad == 0 else 1)
+		return
+	if not has_order: bad += 1; print("LADDER no ladder order on the card")
+	if want_aerial != (aerial != null): bad += 1; print("LADDER aerial on the engine: ", aerial != null)
+	# --- which windows can take one
+	var ups: Array = []
+	var lows: Array = []
+	var ok_n := 0
+	var whys := {}
+	for w: HouseWindow in house.windows:
+		if w.centre().y < 2.4:
+			lows.append(w)
+			continue
+		var pl := Ladder.plan(self, w)
+		if pl.ok:
+			ok_n += 1
+			ups.append(w)
+		else: whys[pl.why] = int(whys.get(pl.why, 0)) + 1
+	print("LADDER call %d %s: %d upper windows, a ground ladder can go to %d; refused: %s" % [which, mission.id, house.windows.size() - lows.size(), ok_n, str(whys)])
+	if ups.is_empty():
+		print("LADDER: 1 WRONG (nowhere to put one)")
+		leave(1)
+		return
+	# the front ones first: they face the street
+	ups.sort_custom(func(x, y): return (x.outward if x.axis == 2 else 0.0) > (y.outward if y.axis == 2 else 0.0))
+	var stand := func(w: HouseWindow, far: float) -> void:
+		var out := Vector3.ZERO
+		out[w.axis] = w.outward
+		var at: Vector3 = w.global_position + out * far
+		player.global_position = Vector3(at.x, 0.15, at.z)
+		await frames(3)
+		aim(w.centre())
+		await frames(3)
+	var keep := func() -> void:
+		player.hp = 1.0; player.burns = 0.0; player.cohb = 0.0; player.skin = 37.0; player.air_l = player.bottle
+	# --- a window you can reach from the ground is refused
+	if not lows.is_empty() and not want_aerial:
+		await stand.call(lows[0], 5.0)
+		if aimed_window() != lows[0]: print("LADDER (looking at a ground-floor window picked another one)")
+		await _tap(KEY_SPACE); await _tap(KEY_V)
+		await frames(4)
+		var said: String = str(heard[heard.size() - 1]) if not heard.is_empty() else ""
+		print("LADDER to a ground-floor window: \"%s\"" % said)
+		if ladder != null: bad += 1; print("LADDER a ladder was sent to a ground-floor window")
+	# --- order one with the keys
+	var w: HouseWindow = ups[0]
+	await stand.call(w, 9.0)
+	if aimed_window() != w: bad += 1; print("LADDER looking at the window does not pick it")
+	var t0 := clock
+	await _tap(KEY_SPACE); await _tap(KEY_V)
+	await frames(4)
+	var lad: Ladder = aerial if want_aerial and aerial != null and aerial.busy else ladder
+	if lad == null:
+		print("LADDER nothing was sent: \"%s\"" % (str(heard[heard.size() - 1]) if not heard.is_empty() else ""))
+		print("LADDER: 1 WRONG")
+		leave(1)
+		return
+	print("LADDER ordered to a window %.1f m up, %s: \"%s\"" % [w.global_position.y, "aerial" if lad.aerial else "ground ladder", str(heard[heard.size() - 1])])
+	var side := Vector3(lad._out.z, 0, -lad._out.x) if not lad.aerial else Vector3.RIGHT
+	var view: Vector3 = (lad.foot + lad._out * 6.5 + side * 4.5) if not lad.aerial else (lad.foot + Vector3(7.0, 0, -5.0))
+	var shots := {}
+	var waited := 0.0
+	while waited < 110.0 and not lad.footed:
+		await secs(0.5)
+		waited += 0.5
+		keep.call()
+		player.global_position = Vector3(view.x, 0.15, view.z)
+		aim(lad.foot.lerp(lad.tip, 0.45) if lad.visible else crew.global_position + Vector3.UP)
+		var ph: String = lad._phase
+		if not shots.has(ph) and lad.visible and ph != "":
+			shots[ph] = true
+			await secs(0.45 if ph in ["raise", "extend", "lift", "swing", "out"] else 0.1)
+			await snap("lad_" + ph)
+	if not lad.footed:
+		print("LADDER it never got there: phase %s after %d s, crew %s / %s" % [lad._phase, int(waited), crew.job, crew2.job if crew2 else "-"])
+		print("LADDER: 1 WRONG")
+		leave(1)
+		return
+	await frames(3)
+	await snap("lad_ready")
+	# --- is it where it should be
+	var sill: Vector3 = w.global_position
+	var ang := rad_to_deg(asin(lad.axis().y))
+	var end_local := Vector3(0, lad._sect, 0)
+	var top_part: Node3D = lad._parts[lad._parts.size() - 1]
+	var mesh_tip: Vector3 = top_part.to_global(end_local)
+	var tip_off: float = mesh_tip.distance_to(lad.tip)
+	print("LADDER up in %d s: %.1f m long at %.0f degrees, tip %.2f m from the sill, the drawn tip %.2f m from where it is climbed to, foot at height %.2f" % [int(clock - t0), lad.foot.distance_to(lad.tip), ang, lad.tip.distance_to(sill), tip_off, lad.foot.y])
+	if lad.tip.distance_to(sill) > 0.45: bad += 1; print("LADDER the tip is not on the sill")
+	if tip_off > 0.5: bad += 1; print("LADDER what is drawn is not what is climbed")
+	if not lad.aerial and absf(ang - Ladder.PITCH) > 3.0: bad += 1; print("LADDER wrong angle")
+	var space := get_viewport().get_world_3d().direct_space_state
+	var thru := space.intersect_ray(PhysicsRayQueryParameters3D.create(lad.where(0.3) + Vector3(0, 0.5, 0), lad.head + Vector3(0, 0.5, 0), 1))
+	if thru: bad += 1; print("LADDER the climb goes through something at ", thru.position)
+	# --- get on it
+	player.global_position = lad.mount + Vector3(0, 0.1, 0)
+	await frames(4)
+	aim(lad.where(1.4) + Vector3(0, 0.3, 0))
+	await frames(6)
+	var pr: String = player.prompt
+	await _tap(KEY_E)
+	await frames(2)
+	if player.ladder != lad: bad += 1; print("LADDER E at the foot did not put you on it (prompt was \"%s\")" % pr)
+	else: print("LADDER at the foot: \"%s\", and on it" % pr)
+	# --- up
+	var span: float = lad.span()
+	var c0 := clock
+	_key(KEY_W, true)
+	waited = 0.0
+	var mid := false
+	while waited < span / 0.5 + 6.0 and player.ladder_t < span - 0.01:
+		await frames(2)
+		waited = clock - c0
+		keep.call()
+		if not mid and player.ladder_t > span * 0.5:
+			mid = true
+			aim(lad.tip)
+			await snap("lad_climb")
+	var up_s := clock - c0
+	aim(w.centre())
+	await frames(20)
+	print("LADDER climbed %.1f m in %.1f s, %.1f m above the ground; at the top: \"%s\"" % [span, up_s, player.global_position.y - lad.mount.y, player.prompt])
+	if player.ladder_t < span - 0.01: bad += 1; print("LADDER W did not get to the top")
+	if absf(up_s - span / 0.95) > 2.5: bad += 1; print("LADDER the climb took the wrong time")
+	await snap("lad_top")
+	# --- the glass is in: W must not go through it
+	if not w.broken:
+		await secs(0.8)
+		if player.ladder != lad or player._thru_t >= 0.0: bad += 1; print("LADDER went through a window with the glass in")
+		if not ("glass" in player.prompt.to_lower()): bad += 1; print("LADDER no word about the glass: \"%s\"" % player.prompt)
+		_key(KEY_W, false)
+		await frames(2)
+		aim(w.centre())
+		await frames(3)
+		player._axe_ray()
+		await frames(4)
+		print("LADDER axe from the top: glass %s" % ("out" if w.broken else "still in"))
+		if not w.broken: bad += 1; print("LADDER cannot reach the glass from the top")
+	# --- through
+	_key(KEY_W, true)
+	waited = 0.0
+	while waited < 5.0 and (player.ladder != null or player._thru_t >= 0.0):
+		await frames(2)
+		waited += 2.0 / 60.0
+	_key(KEY_W, false)
+	await frames(30)
+	var room: int = house.room_at(player.global_position + Vector3(0, 0.3, 0))
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.2
+	cap.height = 1.2
+	var sq := PhysicsShapeQueryParameters3D.new()
+	sq.shape = cap
+	sq.transform = Transform3D(Basis(), player.global_position + Vector3(0, 0.75, 0))
+	sq.collision_mask = 1
+	sq.exclude = [player.get_rid()]
+	var inside_n: int = space.intersect_shape(sq, 4).size()
+	print("LADDER through the window: off the ladder %s, in the %s, %.2f m from where it lands you, on the floor %s, inside something %s" % [player.ladder == null, house.rooms[room].name if room >= 0 else "(no room)", player.global_position.distance_to(lad.into), player.is_on_floor(), inside_n > 0])
+	if player.ladder != null or room < 0 or inside_n > 0: bad += 1; print("LADDER did not end up standing in the room")
+	aim(player.global_position + Vector3(-lad._out.x, 1.2, -lad._out.z) if not lad.aerial else w.centre() + (w.centre() - lad.foot).normalized() * 3.0)
+	await frames(4)
+	await snap("lad_inside")
+	# --- back out with somebody
+	var v: Victim = null
+	for x: Victim in victims: if x.state == "down": v = x; break
+	if v != null: player._lift(v)
+	player.global_position = lad.into
+	await frames(4)
+	aim(w.centre())
+	await frames(6)
+	pr = player.prompt
+	await _tap(KEY_E)
+	await frames(2)
+	if player.ladder != lad: bad += 1; print("LADDER E at the window did not put you on it (prompt was \"%s\")" % pr)
+	waited = 0.0
+	while waited < 4.0 and player._thru_t >= 0.0:
+		await frames(2)
+		waited += 2.0 / 60.0
+	var at_top: float = player.ladder_t
+	c0 = clock
+	_key(KEY_S, true)
+	while clock - c0 < span / 0.25 + 8.0 and player.ladder != null:
+		await frames(2)
+		keep.call()
+		player.effort = 0.0
+	_key(KEY_S, false)
+	var down_s := clock - c0
+	await frames(20)
+	print("LADDER at the window: \"%s\"; came out at %.1f of %.1f m; down in %.1f s carrying %s; off the ladder %s, %.2f m from its foot, on the floor %s" % [pr, at_top, span, down_s, v.label if v else "nobody", player.ladder == null, player.global_position.distance_to(lad.mount), player.is_on_floor()])
+	if player.ladder != null: bad += 1; print("LADDER S did not bring you down and off")
+	if v != null and player.carrying != v: bad += 1; print("LADDER the casualty did not come down with you")
+	if v != null and down_s < up_s * 1.4: bad += 1; print("LADDER carrying somebody down was no slower than climbing up alone")
+	if v != null:
+		player.global_position = street.triage_pos + Vector3(0, 0.1, 0)
+		await secs(1.0)
+		if player.carrying: player._lower()
+		await secs(1.5)
+		print("LADDER handed over: saved %d" % saved)
+		if saved < 1: bad += 1; print("LADDER the one carried down was not counted")
+	# --- move it: the old one comes down, and there is only ever one
+	if not lad.aerial and ups.size() > 1:
+		var w2: HouseWindow = ups[1]
+		await stand.call(w2, 9.0)
+		await _tap(KEY_SPACE); await _tap(KEY_V)
+		await frames(4)
+		var l2: Ladder = ladder
+		waited = 0.0
+		while waited < 110.0 and (l2 == null or not l2.footed):
+			await secs(0.5)
+			waited += 0.5
+			keep.call()
+		var n := 0
+		for c in level.get_children(): if c is Ladder and not c.is_queued_for_deletion(): n += 1
+		print("LADDER moved to another window in %d s: up %s, the first one gone %s, ladders standing %d" % [int(waited), l2 != null and l2.footed, not is_instance_valid(lad), n])
+		if l2 == null or l2 == lad or not l2.footed or is_instance_valid(lad) or n != 1: bad += 1; print("LADDER moving it went wrong")
+		await stand.call(w2, 9.0)
+		await snap("lad_moved")
+	print("LADDER: ", "ALL GOOD" if bad == 0 else "%d WRONG" % bad)
+	leave(0 if bad == 0 else 1)
+
+
+## Vehicle calls. Left alone, the car burns as a car does: tyres go, struts go,
+## and on the electric one the battery goes into runaway. Then water: an
+## ordinary car goes out and stays out; a battery comes back until the water
+## has been held on the pack itself for long enough.
+func wreck_test() -> void:
+	while state != "menu": await frames(1)
+	var bad := 0
+	var which := int(a.get("mission", 14))
+	dept.owned = ["crew", "line", "era_career", "foam"]
+	await start(which); _go(); await secs(0.5)
+	var bangs := {}
+	for w: Wreck in wrecks: w.bang.connect(func(_p, what): bangs[what] = int(bangs.get(what, 0)) + 1)
+	print("WRECK call %d %s: %d cars in the fire, %d electric, grid %s at %s, people %d" % [which, mission.id, wrecks.size(), wrecks.filter(func(w): return w.ev).size(), str(FireSim.N), str(sim.org), victims.size()])
+	if wrecks.is_empty(): bad += 1; print("WRECK no cars in the fire")
+	var car: Wreck = wrecks[0]
+	var c: Vector3 = car.global_position
+	var from: Vector3 = c + Vector3(5.5, 0.0, 6.0)
+	if mission.id == "ev": from = Vector3(c.x + 0.5, 0.0, 12.0)
+	var keep := func() -> void:
+		player.hp = 1.0; player.burns = 0.0; player.cohb = 0.0; player.skin = 37.0; player.air_l = player.bottle
+		for v: Victim in victims: v.hp = 1.0
+	var look := func() -> void:
+		player.global_position = Vector3(from.x, 0.15, from.z)
+		aim(c + Vector3(0, 0.8, 0))
+	look.call(); await frames(6); await snap("wreck_0")
+	# --- left alone
+	var peak := 0
+	var hot_car := 0.0
+	var t := 0.0
+	var free: float = float(a.get("free", "60"))
+	while t < free:
+		await secs(1.0)
+		t += 1.0
+		keep.call(); look.call()
+		peak = maxi(peak, sim.burn_cells)
+		for dy: float in [0.3, 0.9, 1.5]:
+			var sm: Dictionary = sim.sample(c + Vector3(0, dy, 0))
+			hot_car = maxf(hot_car, maxf(float(sm.t), float(sm.ts)))
+		if int(t) % 15 == 0:
+			print("WRECK t%02d burning cells %d, %.1f MW, car %d C, bangs %s, battery %s, house %d%% involved" % [int(t), sim.burn_cells, sim.megawatts, int(sim.sample(c + Vector3(0, 0.9, 0)).t), str(bangs), ("%.2f" % car.store) if car.ev else "-", int(involved * 100.0)])
+		if int(t) == 20: await snap("wreck_20")
+	await snap("wreck_free")
+	if peak < 6: bad += 1; print("WRECK the car hardly burned")
+	if hot_car < 300.0: bad += 1; print("WRECK the car never got hot")
+	if int(bangs.get("tyre", 0)) < 1: bad += 1; print("WRECK no tyre let go")
+	if car.ev and not car.lit: bad += 1; print("WRECK the battery never went into runaway")
+	# --- the real line, from a corner of the car, the way the call says to work it
+	player.auto_fire = true
+	player.pattern_t = 0.3
+	var stand := c + Vector3(3.0, 0.0, 3.6)
+	if mission.id == "ev": stand = house.origin + Vector3(9.7, 0.0, 9.3)   # inside the garage door, off the car's near corner
+	var hose := func(at: Vector3, secs_n: float, stop: Callable) -> float:
+		var w := 0.0
+		while w < secs_n and state == "play" and not stop.call():
+			if water_left < 300.0 and not hydrant_on: station_done("hydrant")
+			player.global_position = Vector3(stand.x, stand.y + 0.15, stand.z)
+			var tgt: Vector3 = at
+			# work whatever is still burning, as you would: the seat of each patch in turn
+			if at == Vector3.INF:
+				tgt = c + Vector3(0, 0.5, 0)
+				if sim.clusters.size() > 0: tgt = sim.clusters[randi() % mini(3, sim.clusters.size())][0]
+				# and walk round to where you can see it: nobody puts a car out from one spot
+				if not car.ev:
+					var best := -1.0
+					for k in 12:
+						var ang := TAU * k / 12.0 + randf() * 0.2
+						for dist: float in [3.2, 4.4]:
+							var q := Vector3(tgt.x + cos(ang) * dist, 0.0, tgt.z + sin(ang) * dist)
+							if not clear(q + Vector3(0, 1.0, 0), tgt + Vector3(0, 0.15, 0)): continue
+							if not clear(q + Vector3(0, 1.0, 0), q + Vector3(0, 0.1, 0)): continue
+							var score := randf() + (1.0 if dist < 4.0 else 0.0)
+							if score > best: best = score; stand = q
+			aim(tgt + Vector3(randf_range(-0.5, 0.5), randf_range(-0.15, 0.3), randf_range(-0.5, 0.5)))
+			await secs(0.5)
+			w += 0.5
+			keep.call()
+		return w
+	var never := func() -> bool: return false
+	if car.ev:
+		await hose.call(c + Vector3(0, 1.35, 0), 25.0, never)
+		print("WRECK 25 s of the line on the roof and bonnet: burning cells %d (peak %d), battery %.2f" % [sim.burn_cells, peak, car.store])
+		if car.store < 0.85: bad += 1; print("WRECK water over the top cooled the battery: it should not")
+		player.auto_fire = false
+		for k in 14:
+			player.global_position = Vector3(c.x, 0.15, 13.0)
+			await secs(1.0)
+			keep.call()
+		print("WRECK 14 s later with the line shut: burning cells %d, battery %.2f, fire out %s" % [sim.burn_cells, car.store, not battery_live()])
+		if sim.burn_cells <= 2 and sim.hot_cells < 20: bad += 1; print("WRECK the battery did not bring the fire back")
+		player.auto_fire = true
+		player.crouch = 1.0
+		var took: float = await hose.call(car.global_transform * Vector3(-0.9, 0.12, 0.4), 150.0, func() -> bool: return not car.live())
+		print("WRECK line held low on the floor pan: cold after %.0f s, battery %.2f" % [took, car.store])
+		if car.live(): bad += 1; print("WRECK the battery cannot be cooled")
+		if took < 25.0: bad += 1; print("WRECK the battery cooled too easily")
+	var foamy: bool = mission.has("spill")
+	if foamy: foam_on = true
+	var took2: float = await hose.call(Vector3.INF, 200.0, func() -> bool: return sim.burn_cells <= 2 and sim.hot_cells < 12)
+	print("WRECK the line on what is left%s: %.0f s, burning cells %d, hot cells %d, state %s, water left %d L" % [" (foam)" if foamy else "", took2, sim.burn_cells, sim.hot_cells, state, int(water_left)])
+	if sim.burn_cells > 2 and state == "play":
+		bad += 1
+		print("WRECK a hose line does not put this out")
+		for cl in sim.clusters: print("WRECK   still burning at ", (cl[0] as Vector3).snapped(Vector3.ONE * 0.1), " from the first car ", ((cl[0] as Vector3) - c).snapped(Vector3.ONE * 0.1), " ", cl.slice(1))
+	print("WRECK foam left %d of %d L, hydrant %s" % [int(foam_left), int(foam_cap), str(hydrant_on)])
+	await snap("wreck_wet")
+	print("WRECK: ", "ALL GOOD" if bad == 0 else "%d WRONG" % bad)
+	leave(0 if bad == 0 else 1)
+
+
+func g_edges_on() -> bool:
+	return edges > 0
+
+
+## A building with no fire in it: the plan of every storey from above, the
+## outside from the street and from behind, and every room from a corner.
+func site_test() -> void:
+	Missions.burn_override = 0.0
+	while state != "menu": await frames(1)
+	dept.owned = ["crew", "line", "era_career", "era_regional", "foam", "deck", "ladder1", "medic1"]
+	await start(int(a.mission)); _go(); await secs(3.0)
+	var h: House = house
+	print("SITE %s: plan %s %.0f x %.0f m, %d storeys, %d rooms, %d doors, %d windows, grid %s at %s, %d lamps" % [mission.id, mission.plan, h.size.x, h.size.y, h.floors, h.rooms.size(), h.doors.size(), h.windows.size(), str(FireSim.N), str(sim.org), h.lamps.size()])
+	# outside
+	for v in [["front", Vector3(-9.0, 0.15, 19.5), Vector3(0, 2.5, 5.0)], ["door", Vector3(h.origin.x + float(h.plan.openings[0][4]) + 2.5, 0.15, 11.5), Vector3(h.origin.x + float(h.plan.openings[0][4]), 2.0, 5.0)],
+			["corner", Vector3(14.9, 0.15, 10.0), Vector3(2.0, 2.0, 0.0)], ["back", Vector3(8.0, 0.15, -13.8), Vector3(0.0, 2.0, h.origin.z)]]:
+		player.global_position = v[1]
+		aim(v[2])
+		await secs(0.5)
+		await snap("out_" + v[0])
+	# the plan of each storey, from just under its ceiling
+	var cam := Camera3D.new()
+	add_child(cam)
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	cam.size = maxf(h.size.y + 1.5, (h.size.x + 1.5) * 9.0 / 16.0)
+	cam.near = 0.05
+	cam.far = 3.2
+	cam.rotation = Vector3(-PI * 0.5, 0, 0)
+	cam.cull_mask = player.head.cull_mask
+	player.rim.visible = false
+	if player.edge: player.edge.visible = false
+	hud.visible = false
+	fx.visible = false
+	for f in h.floors:
+		cam.global_position = h.origin + Vector3(h.size.x * 0.5, f * h.fh + 2.45, h.size.y * 0.5)
+		player.global_position = h.origin + Vector3(h.size.x * 0.5, f * h.fh + 0.1, h.size.y * 0.5)
+		cam.make_current()
+		await secs(0.5)
+		await snap("plan_%d" % f)
+	cam.current = false
+	player.rim.visible = true
+	if player.edge: player.edge.visible = g_edges_on()
+	hud.visible = true
+	fx.visible = true
+	player.head.make_current()
+	cam.queue_free()
+	if a.has("rooms"):
+		for r in h.rooms:
+			for k in 2:
+				var from: Vector3 = h.room_point(r.name, 0.14 if k == 0 else 0.86, 0.16 if k == 0 else 0.84, 0.05)
+				player.global_position = from
+				aim(h.room_point(r.name, 0.6 if k == 0 else 0.4, 0.6 if k == 0 else 0.4, 1.1))
+				await secs(0.35)
+				await snap("%s_%d" % [str(r.name).replace(" ", "_").replace("'", ""), k])
+	# views=x,z,tx,ty,tz;... : stand at plan x,z and look at plan tx,ty,tz
+	var vi := 0
+	for v in str(a.get("views", "")).split(";", false):
+		var n := v.split_floats(",")
+		if n.size() < 5: continue
+		player.global_position = h.origin + Vector3(n[0], 0.05, n[1])
+		aim(h.origin + Vector3(n[2], n[3], n[4]))
+		await secs(0.4)
+		await snap("view_%d" % vi)
+		vi += 1
+	leave()
+
+
+func _key(code: int, down := true) -> void:
+	var e := InputEventKey.new()
+	e.physical_keycode = code
+	e.keycode = code
+	e.pressed = down
+	Input.parse_input_event(e)
+
+
+func _tap(code: int) -> void:
+	_key(code, true)
+	await frames(2)
+	_key(code, false)
+	await frames(2)
+
+
+## The radio, by pressing the real keys: Space then one key, with nothing else
+## happening on that key, and the card clear of the readings.
+func orders_test() -> void:
+	while state != "menu": await frames(1)
+	var own: Array = []
+	for u: Dictionary in Dept.kit(): own.append(u.id)
+	dept.owned = own
+	await start(1); _go(); await secs(1.0)
+	var bad := 0
+	var p := player
+	# every order has a key of its own and a button of its own
+	var keys := {}
+	var pads := {}
+	var cells := {}
+	for o: Dictionary in crew.menu:
+		for need in ["key", "cap", "pad", "pcap", "at", "short"]:
+			if not o.has(need): bad += 1; print("ORDERS ", o.id, " has no ", need)
+		if keys.has(o.key) or pads.has(o.pad) or cells.has(o.at): bad += 1; print("ORDERS ", o.id, " shares a key, a button or a place")
+		keys[o.key] = true; pads[o.pad] = true; cells[o.at] = true
+	print("ORDERS %d on the card: %s" % [crew.menu.size(), crew.menu.map(func(o): return "%s=%s" % [o.cap, o.id])])
+	for style in 2:
+		hud_style = style
+		_apply_options()
+		await _tap(KEY_SPACE)
+		await frames(4)
+		var r := orders_rect
+		var blk: Rect2 = cam.block if style == 0 else gauges.get_global_rect()
+		var vp := get_viewport().get_visible_rect().size
+		var on_screen := r.position.x >= 0 and r.position.y >= 0 and r.end.x <= vp.x and r.end.y <= vp.y and r.size.x > 300
+		print("ORDERS card %s  readings %s  open %s" % [r, blk, crew.open])
+		if not crew.open or not on_screen or r.intersects(blk): bad += 1; print("ORDERS the card is off the screen or over the readings")
+		await snap("orders_%d" % style)
+		await _tap(KEY_SPACE)
+		if crew.open: bad += 1; print("ORDERS a second tap did not put the card away")
+	hud_style = 0
+	_apply_options()
+	# Space, 2: search. The 2 must not also draw the axe.
+	var tool0: String = p.tool
+	await _tap(KEY_SPACE)
+	await _tap(KEY_2)
+	print("ORDERS space 2: job %s, card open %s, tool %s (was %s)" % [crew.job, crew.open, p.tool, tool0])
+	if crew.job != "search" or crew.open or p.tool != tool0: bad += 1; print("ORDERS space 2 did not send a search, or did something else as well")
+	await _tap(KEY_SPACE)
+	await _tap(KEY_1)
+	if crew.job != "with": bad += 1; print("ORDERS space 1 did not call them back: ", crew.job)
+	# the pump: the card stays for the next tap
+	var b0: float = pump_bar
+	await _tap(KEY_SPACE)
+	await _tap(KEY_R)
+	await _tap(KEY_R)
+	await _tap(KEY_R)
+	print("ORDERS space R R R: pump %.0f -> %.0f, card open %s, pattern %d" % [b0, pump_bar, crew.open, Stream.click(p.pattern_t)])
+	if not is_equal_approx(pump_bar, b0 + 3.0) or not crew.open: bad += 1; print("ORDERS three taps of R did not raise the pump three bar")
+	await _tap(KEY_Q)
+	if not is_equal_approx(pump_bar, b0 + 2.0): bad += 1; print("ORDERS Q did not back the pump off")
+	await secs(2.6)
+	if crew.open: bad += 1; print("ORDERS the card did not put itself away")
+	# held: Space down, F, Space up
+	var foam0: bool = foam_on
+	var lamp0: bool = p.lamp
+	_key(KEY_SPACE, true)
+	await secs(0.6)
+	await _tap(KEY_F)
+	_key(KEY_SPACE, false)
+	await frames(3)
+	print("ORDERS hold space, F: foam %s -> %s, lamp %s -> %s, card open %s" % [foam0, foam_on, lamp0, p.lamp, crew.open])
+	if foam_on == foam0 or p.lamp != lamp0 or crew.open: bad += 1; print("ORDERS holding Space and pressing F did not switch the foam, or switched the lamp")
+	# with the card away the keys are their everyday selves
+	await _tap(KEY_F)
+	if p.lamp == lamp0: bad += 1; print("ORDERS F no longer works the lamp")
+	await _tap(KEY_F)
+	# Escape puts the card away and does not pause
+	await _tap(KEY_TAB)
+	if not crew.open: bad += 1; print("ORDERS Tab no longer opens the radio")
+	await _tap(KEY_ESCAPE)
+	print("ORDERS escape: card open %s, state %s" % [crew.open, state])
+	if crew.open or state != "play": bad += 1; print("ORDERS Escape did not just put the card away")
+	# a pad
+	pad = true
+	_radio_menu(true)
+	await frames(4)
+	await snap("orders_pad")
+	var e := InputEventJoypadButton.new()
+	e.button_index = JOY_BUTTON_DPAD_RIGHT
+	e.pressed = true
+	Input.parse_input_event(e)
+	await frames(3)
+	print("ORDERS pad d-right: job %s, tool %s" % [crew.job, p.tool])
+	if crew.job != "search" or p.tool != tool0: bad += 1; print("ORDERS the pad did not send a search, or drew the axe")
+	print("ORDERS: ", "ALL GOOD" if bad == 0 else "%d WRONG" % bad)
+	leave(0 if bad == 0 else 1)
+
+
+## Every number the kit is supposed to change, read off a running call.
+func _kit_probe() -> Dictionary:
+	var st := {}
+	for q: Dictionary in stations(): st[q.id] = q.secs
+	var locked := 3.0
+	for d: Door in house.doors: if d.locked: locked = d.hits
+	return {tank = tank_size, pump = pump_max, air = player.bottle, heat = player.kit_heat, work = player.kit_work, burn = player.kit_burn,
+		leak = player.kit_leak, carry = player.carry_k, lamp = player.lamp_k, hose = hose.max_len, kick = player.kick, flow_k = Stream.k,
+		tic = player.has_tic, tic_px = player.tic_view.size.x, foam = foam_cap, foam_rich = foam_rich, gun = monitor != null,
+		gun_lpm = monitor.lpm if monitor else 0.0, crew2 = crew2 != null, rit = rit_left, care = Victim.care, revive = Victim.revive,
+		clock = limit, warn = collapse_secs, hyd_secs = st.get("hydrant", 0.0), door = locked, pace = kit.crew_pace, fan = kit.fan,
+		drone = kit.drone, meter = kit.meter, telemetry = kit.telemetry, rehab = kit.rehab, hyd_bar = kit.hyd_bar, pay = kit.pay,
+		pay_flat = kit.pay_flat, xp = kit.xp, keep = kit.keep, ladder = kit.ladder}
+
+
+## The shop: the list is sound, every item changes something, and a fully
+## equipped department is different from a new one in every way it claims.
+func shop_test() -> void:
+	while state != "menu": await frames(1)
+	var bad := 0
+	var all := Dept.kit()
+	var cats := {}
+	for c: Array in Dept.CATS: cats[c[0]] = 0
+	var ids := {}
+	var touched := {}
+	var base := Dept.stats(Dept.fresh())
+	for u: Dictionary in all:
+		if ids.has(u.id): bad += 1; print("SHOP duplicate id ", u.id)
+		ids[u.id] = true
+		if not cats.has(u.get("cat", "")): bad += 1; print("SHOP no category for ", u.id)
+		else: cats[u.cat] += 1
+		if u.has("charter"): continue
+		if not u.has("fx") or u.fx.is_empty(): bad += 1; print("SHOP ", u.id, " does nothing"); continue
+		for k: String in u.fx:
+			touched[k] = true
+			if not Dept.RULE.has(k): bad += 1; print("SHOP ", u.id, " changes ", k, ", which is nothing")
+		var one := Dept.fresh()
+		one.owned = [u.id]
+		var st := Dept.stats(one)
+		var moved := 0
+		for k: String in st: if not is_equal_approx(st[k], base[k]): moved += 1
+		if moved == 0: bad += 1; print("SHOP ", u.id, " changes no number on its own")
+	for k: String in Dept.RULE:
+		if not touched.has(k): bad += 1; print("SHOP nothing in the shop changes ", k)
+	var per_era := [0, 0, 0]
+	var cost := [0, 0, 0]
+	for u: Dictionary in all:
+		per_era[int(u.era)] += 1
+		cost[int(u.era)] += int(u.cost)
+	print("SHOP %d things to buy; volunteer %d ($%d), career %d ($%d), regional %d ($%d); by category %s" % [all.size(), per_era[0], cost[0], per_era[1], cost[1], per_era[2], cost[2], cats])
+	if all.size() < 60: bad += 1; print("SHOP too few")
+	# --- on a call: nothing owned, then everything
+	dept.owned = []
+	await start(1); _go(); await secs(1.0)
+	var a0 := _kit_probe()
+	_to_menu()
+	while state != "menu": await frames(1)
+	await secs(0.5)
+	var own: Array = []
+	for u: Dictionary in all: own.append(u.id)
+	dept.owned = own
+	await start(1); _go(); await secs(1.0)
+	var a1 := _kit_probe()
+	var same := []
+	var timed := -1
+	var calls := Missions.all()
+	for i in calls.size(): if float(calls[i].get("limit", 0.0)) > 0.0 and timed < 0: timed = i
+	a0.clock = 0.0
+	a1.clock = 1.0      # checked on a timed call, further down
+	for k: String in a0:
+		if k == "ladder": continue
+		if str(a0[k]) == str(a1[k]): same.append(k)
+	print("SHOP new company      ", a0)
+	print("SHOP everything bought ", a1)
+	if not same.is_empty(): bad += 1; print("SHOP owning everything did not change: ", same)
+	# --- the ones that only show when something happens
+	# oxygen: somebody on a shoulder takes in less
+	# the medics: somebody who stopped breathing a moment ago comes back
+	var v: Victim = victims[0]
+	v.hp = 0.0
+	v._stopped = Time.get_ticks_msec() * 0.001 - 20.0
+	v.put_down(world, street.triage_pos, 0.0, true)
+	if not v.revived or v.state != "safe": bad += 1; print("SHOP the medics did not bring back somebody 20 s gone: ", v.state)
+	if victims.size() > 1:
+		var w: Victim = victims[1]
+		w.hp = 0.0
+		w._stopped = Time.get_ticks_msec() * 0.001 - 400.0
+		w.put_down(world, street.triage_pos, 0.0, true)
+		if w.revived or w.state != "dead_safe": bad += 1; print("SHOP the medics brought back somebody 400 s gone")
+	# rehab at the engine
+	player.global_position = street.tool_pos + Vector3(0.6, 0, 0.6)
+	player.global_position.y = 0.05
+	player.skin = 47.0
+	player.effort = 0.8
+	await secs(2.5)
+	print("SHOP rehab: resting %s, skin %.1f C, effort %.2f" % [player.resting, player.skin, player.effort])
+	if not player.resting or player.skin > 39.5 or player.effort > 0.6: bad += 1; print("SHOP rehab did not cool you")
+	await snap("shop_rehab")
+	# the mayday
+	var before := rit_left
+	player.burns = 3.0
+	await secs(0.6)
+	var at: float = player.global_position.distance_to(street.triage_pos)
+	print("SHOP mayday: state %s, hp %.2f, %d left of %d, %.1f m from the medics" % [state, player.hp, rit_left, before, at])
+	if state != "play" or player.hp <= 0.0 or rit_left != before - 1 or at > 4.0: bad += 1; print("SHOP the crew did not pull you out")
+	await secs(1.5)
+	await snap("shop_mayday")
+	cam.queue_redraw()
+	player.burns = 3.0
+	await secs(0.6)
+	player.burns = 3.0
+	await secs(1.2)
+	print("SHOP after three maydays: state %s, %d left" % [state, rit_left])
+	if state == "play": bad += 1; print("SHOP the crew came a third time")
+	# --- a call with a clock on it gets longer
+	_to_menu()
+	while state != "menu": await frames(1)
+	await secs(0.5)
+	await start(timed); _go(); await secs(0.5)
+	print("SHOP clock on call %d: %.0f s, written as %.0f s" % [timed, limit, float(calls[timed].limit)])
+	if limit < float(calls[timed].limit) + 100.0: bad += 1; print("SHOP the clock did not get longer")
+	# --- the station page, with a list this long
+	_to_menu()
+	while state != "menu": await frames(1)
+	await secs(0.6)
+	dept.owned = ["tic", "bottle", "lamp", "halligan", "drag", "breakfast"]
+	dept.money = 5200
+	dept.xp = 900
+	panel.station(dept, "")
+	await frames(6)
+	await snap("shop_station")
+	panel._show("kit_o2")
+	await frames(6)
+	await snap("shop_item")
+	panel._scroll.scroll_vertical = 100000
+	await frames(6)
+	await snap("shop_end")
+	print("SHOP station page: %d rows, list %d px tall in a %d px window" % [panel._rows.size(), int(panel.list.size.y), int(panel._scroll.size.y)])
+	if panel._rows.size() != all.size(): bad += 1; print("SHOP the page does not list everything")
+	print("SHOP: ", "ALL GOOD" if bad == 0 else "%d WRONG" % bad)
+	leave(0 if bad == 0 else 1)
+
+
+func cast_test() -> void:
+	while state != "menu": await frames(1)
+	await start(5); _go(); await secs(1.0)
+	var line: Array = [["fire", "", false], ["medic", "", false], ["civ", "the father", false], ["civ", "the mother", false], ["civ", "the grandfather", false],
+			["civ", "the grandmother", false], ["civ", "the boy", true], ["civ", "the girl", true], ["civ", "the mechanic", false], ["out", "", false], ["out", "", false]]
+	var o: Vector3 = street.truck_xf.origin + Vector3(-6.0, -street.truck_xf.origin.y, 6.5)
+	var figs: Array = []
+	var lamp := OmniLight3D.new()
+	lamp.light_energy = 3.0; lamp.omni_range = 14.0; lamp.shadow_enabled = true
+	level.add_child(lamp)
+	lamp.global_position = o + Vector3(5.0, 3.4, 3.2)
+	var bad := 0
+	for i in line.size():
+		Figure.gear = i % 3 if line[i][0] == "fire" else 1
+		var f := Figure.make(line[i][0], 3 + i * 5, line[i][2], line[i][1])
+		level.add_child(f)
+		f.global_position = o + Vector3(i * 0.95, 0, 0)
+		f.mat.set_shader_parameter("ext_k", 1.0)
+		figs.append(f)
+		var aabb: AABB = f.body.mesh.get_aabb()
+		var tall: float = aabb.end.y * f.scale_k
+		var ok: bool = f.skel.get_bone_count() == 10 and tall > (1.1 if line[i][2] else 1.6) and tall < 2.05 and absf(aabb.position.y) < 0.03
+		if not ok: bad += 1
+		print("CAST %-6s %-16s -> %-11s  %.2f m tall  %d verts%s" % [line[i][0], line[i][1], f.model, tall, f.body.mesh.surface_get_array_len(0), "" if ok else "   WRONG"])
+	var mid: Vector3 = o + Vector3((line.size() - 1) * 0.475, 0, 0)
+	for pose: String in ["idle", "walk", "wave", "kneel", "sit", "lie", "carried", "cross", "pump"]:
+		for f: Figure in figs: f.set_pose(pose)
+		await secs(0.45)
+		# a joint that is turned must move the body: the hand goes where the pose puts it
+		var f0: Figure = figs[2]
+		var hand: Vector3 = f0.skel.global_transform * f0.skel.get_bone_global_pose(3).origin
+		print("POSE %-8s hand of the third at %s" % [pose, str((hand - f0.global_position).snapped(Vector3.ONE * 0.01))])
+		player.global_position = mid + Vector3(0, 0, 6.2)
+		aim(mid + Vector3(0, 0.9, 0))
+		await secs(0.25)
+		await snap("cast_" + pose)
+	for f: Figure in figs: f.set_pose("idle")
+	await secs(0.3)
+	for i: int in [0, 2, 3, 4, 6, 8]:
+		var f: Figure = figs[i]
+		player.global_position = f.global_position + Vector3(0.25, -0.1 if f.scale_k < 1.0 else 0.0, 1.9)
+		aim(f.global_position + Vector3(0, 1.25 * f.scale_k, 0))
+		await secs(0.35)
+		await snap("cast_near%d" % i)
+	print("CAST: %s" % ("ALL GOOD" if bad == 0 else "%d WRONG" % bad))
+	leave()
+
+
 ## A look around a new plan, floor by floor, to check the geometry holds up.
 func look_plan() -> void:
 	while state != "menu": await frames(1)
@@ -762,7 +1663,7 @@ func stair_test() -> void:
 		await secs(0.4)
 		await snap("head%d" % i)
 	print("STAIR %d of %d climbable" % [ok, house.flights.size()])
-	get_tree().quit()
+	leave()
 
 
 ## Watches the mix while the fire runs: which voices are up, what the room is
@@ -818,7 +1719,7 @@ func audio_test() -> void:
 	print("AFTER ring %.2f world %.1f dB cutoff %.0f Hz" % [sfx._ring, AudioServer.get_bus_volume_db(AudioServer.get_bus_index("World")), sfx._muffle.cutoff_hz])
 	print("LOUDEST steady bed %.1f dBFS rms (want under -16; the limiter sits at -9 peak)" % worst)
 	print("HEARD %d of %d voices: %s" % [seen.size(), sfx.loops.size() + sfx.fire_bed.size(), seen.keys()])
-	get_tree().quit()
+	leave()
 
 
 ## Does the menu fit, and does the cluster sit where it was asked to?
@@ -846,14 +1747,38 @@ func fit_test() -> void:
 	await start(0); _go(); await secs(1.5)
 	player.global_position = house.room_point("hall", 0.5, 0.5, 0.1)
 	for side in [false, true]:
-		hud_right = side
-		_apply_options()
-		await secs(0.6)
-		print("FIT cluster %s  at %.0f..%.0f of %.0f   mask on %s" % [
-				"right" if side else "left", gauges.global_position.x,
-				gauges.global_position.x + gauges.size.x, vp.x, "left" if side else "right"])
-		await snap("side_%s" % ("right" if side else "left"))
-	get_tree().quit()
+		for big in [false, true]:
+			hud_right = side
+			big_text = big
+			_apply_options()
+			await secs(0.6)
+			# the whole case has to be on the screen, at either text size
+			var xf: Transform2D = gauges.get_global_transform()
+			var lo: Vector2 = xf * Vector2.ZERO
+			var hi: Vector2 = xf * gauges.size
+			var inside: bool = minf(lo.x, hi.x) >= 0.0 and minf(lo.y, hi.y) >= 0.0 and maxf(lo.x, hi.x) <= vp.x and maxf(lo.y, hi.y) <= vp.y
+			print("FIT cluster %s %s text  x %.0f..%.0f of %.0f  y %.0f..%.0f of %.0f   mask on %s%s" % [
+					"right" if side else "left", "large" if big else "normal", minf(lo.x, hi.x), maxf(lo.x, hi.x), vp.x,
+					minf(lo.y, hi.y), maxf(lo.y, hi.y), vp.y, "left" if side else "right", "" if inside else "   DO NOT FIT"])
+			await snap("side_%s%s" % ["right" if side else "left", "_big" if big else ""])
+	# the helmet camera tags, at their longest: foam on, the gun up, people to count, the line in hand
+	hud_style = 0
+	foam_cap = 400.0; foam_left = 380.0; foam_on = true
+	for side in [false, true]:
+		for big in [false, true]:
+			hud_right = side
+			big_text = big
+			_apply_options()
+			await secs(0.6)
+			var b: Rect2 = cam.block
+			# on the screen, clear of the stamp along the top, and not across the middle where you are looking
+			var ok: bool = b.position.x >= 0.0 and b.end.x <= vp.x and b.position.y >= (190.0 if big else 150.0) and b.end.y <= vp.y and b.size.x <= vp.x * 0.4 and cam.visible and not gauges.visible
+			print("FIT tags %s %s text  %d rows  x %.0f..%.0f of %.0f  y %.0f..%.0f of %.0f%s" % ["right" if side else "left", "large" if big else "normal", cam.tags().size(),
+					b.position.x, b.end.x, vp.x, b.position.y, b.end.y, vp.y, "" if ok else "   DO NOT FIT"])
+			await snap("cam_%s%s" % ["right" if side else "left", "_big" if big else ""])
+	foam_on = false
+	big_text = false
+	leave()
 
 
 func _cards(n: Node) -> Array:
@@ -1031,7 +1956,7 @@ func route_test() -> void:
 	await key_hold(KEY_W, false)
 	print("ROUTE rooms entered %d of %d%s" % [seen, house.rooms.size(), "" if shut.is_empty() else "  CANNOT ENTER: " + ", ".join(shut)])
 	print("ROUTE %s: %s" % [mission.name, "ALL WALKED" if _route_fail == 0 and shut.is_empty() else "%d FAILURES" % (_route_fail + shut.size())])
-	get_tree().quit()
+	leave()
 
 
 ## Which rooms the mesh joins up, and what is standing in each doorway.
@@ -1092,7 +2017,7 @@ func nav_test() -> void:
 					thru += " box c(%.2f,%.2f,%.2f) s(%.2f,%.2f,%.2f)" % [sh2.global_position.x - house.origin.x, sh2.global_position.y, sh2.global_position.z - house.origin.z, sh2.shape.size.x, sh2.shape.size.y, sh2.shape.size.z]
 		var near: Vector3 = NavigationServer3D.map_get_closest_point(map, feet)
 		print("  %s storey %d axis %d plane %.1f at %.2f w %.1f: %s | %s | mesh %.2f m away" % [o[0], o[1], axis, o[3], o[4], o[5], "clear" if what == "" else "BLOCKED BY" + what, thru, Vector2(near.x - feet.x, near.z - feet.z).length()])
-	get_tree().quit()
+	leave()
 
 
 ## Is everything in the house where a house would have it? Plan data and
@@ -1124,6 +2049,8 @@ func audit_test() -> void:
 		var bx: Basis = c.global_transform.basis
 		var ext := Vector3(absf(bx.x.x) * half.x + absf(bx.z.x) * half.z, half.y, absf(bx.x.z) * half.x + absf(bx.z.z) * half.z)
 		var ctr: Vector3 = c.global_position - h.origin
+		# what stands out of doors (a car on the drive, two in the road) is not furniture
+		if not Rect2(Vector2.ZERO, h.size).has_point(Vector2(ctr.x, ctr.z)): continue
 		boxes.append({pid = int(c.get_meta("pid")), name = str(c.get_meta("prop", "?")), lo = ctr - ext, hi = ctr + ext})
 	var tell := func(b: Dictionary) -> String:
 		return "%s x %.2f..%.2f z %.2f..%.2f y %.2f..%.2f" % [b.name, b.lo.x, b.hi.x, b.lo.z, b.hi.z, b.lo.y, b.hi.y]
@@ -1228,7 +2155,7 @@ func audit_test() -> void:
 	var top: float = h.fh * h.floors
 	var rh: float = h.size.y * 0.5 * 0.52
 	var rays: Array = []            # [from, dir, how far in the surface may be, what]
-	for sx in [-1.0, 1.0]: # the gable ends, and the side walls below them
+	for sx in ([] if h.site else [-1.0, 1.0]): # the gable ends, and the side walls below them (a flat roof has none)
 		var x: float = h.origin.x + (h.size.x if sx > 0.0 else 0.0) + sx * 4.0
 		for kz in 7:
 			var fz: float = (kz + 0.5) / 7.0
@@ -1304,6 +2231,9 @@ func audit_test() -> void:
 		var axis: int = int(o[2])
 		var at: Vector3 = h.origin + (Vector3(float(o[3]) + 0.05, int(o[1]) * h.fh + 1.0, float(o[4])) if axis == 0 else Vector3(float(o[4]), int(o[1]) * h.fh + 1.0, float(o[3]) + 0.05))
 		var q: Vector3i = sim.cell(at)
+		# a call whose fire is in the road keeps its grid there: the house is outside it
+		var rel: Vector3 = at - sim.org
+		if rel.x < 0.0 or rel.z < 0.0 or rel.x > FireSim.SIZE.x or rel.z > FireSim.SIZE.z: continue
 		if not sim.face_open(axis, Vector3i(q.x / 2, q.y, q.z / 2)):
 			off += 1; print("  SIM arch at %.1f, %.1f on storey %d is a wall in the fire's map" % [float(o[3]), float(o[4]), int(o[1])])
 	var sealed := 0
@@ -1326,7 +2256,7 @@ func audit_test() -> void:
 	var f := FileAccess.open(a.out + "/plan_%s.json" % a.tag, FileAccess.WRITE)
 	f.store_string(JSON.stringify(dump))
 	f.close()
-	get_tree().quit()
+	leave()
 
 
 ## A look at every room and every side of the house, before the fire: lights
@@ -1362,7 +2292,7 @@ func tour_test() -> void:
 			player.global_position = at
 			aim(to); await secs(0.3)
 			await snap("r%02d_%s_%d" % [house.rooms.find(r), str(r.name).replace(" ", "").replace("'", ""), 0 if c[0] < 0.5 else 1])
-	get_tree().quit()
+	leave()
 
 
 ## Putting the line down and picking it up again, on keys and on a pad.
@@ -1433,7 +2363,7 @@ func drop_test() -> void:
 	check.call("no water without it in your hands", player.flow < 0.01, "flow %.2f" % player.flow)
 	player.auto_fire = false
 	print("DROP: %s" % ("ALL GOOD" if bad == 0 else "%d FAILED" % bad))
-	get_tree().quit()
+	leave()
 
 
 ## Water from a fixed tip onto a point for a while, as foam or not: the same
@@ -1475,7 +2405,7 @@ func heavy_test() -> void:
 	check.call("a new company is a volunteer company", Dept.era_of(dept) == 0 and not owns("tic"))
 	var open_calls := 0
 	for m in all: if Dept.missing(dept, m).is_empty(): open_calls += 1
-	check.call("it can go to every house fire, and the next call", open_calls == 11, "%d calls open" % open_calls)
+	check.call("it can go to every house fire, the car on the drive, and the next call", open_calls == 12, "%d calls open" % open_calls)
 	for id in ["spill", "roof", "solvent", "row"]:
 		check.call("it is not sent to '%s'" % all[idx[id]].name, not Dept.missing(dept, all[idx[id]]).is_empty(), str(Dept.missing(dept, all[idx[id]])))
 	dept.money = 400000
@@ -1643,8 +2573,13 @@ func menus_test() -> void:
 	await fits.call("board")
 	panel._show("call11")
 	await fits.call("board_locked")
-	panel._show("call14")
+	panel._show("call%d" % (all.size() - 1))
 	await fits.call("board_random")
+	for id in ["drive", "rtc", "ev", "school", "lesson", "ward", "evacuate", "arcade", "stock"]:
+		for k in all.size():
+			if all[k].id == id:
+				panel._show("call%d" % k)
+				await fits.call("board_" + id)
 	panel.station(dept, "")
 	await fits.call("station")
 	panel._show("kit_era_career")
@@ -1667,6 +2602,11 @@ func menus_test() -> void:
 	await fits.call("pad")
 	panel.brief(all[11], true)
 	await fits.call("brief_roof")
+	for id in ["rtc", "evacuate", "lesson"]:
+		for k in all.size():
+			if all[k].id == id:
+				panel.brief(all[k], true)
+				await fits.call("brief_" + id)
 	panel.brief(all[1], false)
 	await fits.call("brief_enroute")
 	await start(1); _go(); await secs(4.0)
@@ -1680,6 +2620,7 @@ func menus_test() -> void:
 	await secs(2.0)
 	await fits.call("results")
 	print("MENUS: ALL FIT" if bad[0] == 0 else "MENUS: %d SCREENS WRONG" % bad[0])
+	leave(0 if bad[0] == 0 else 1)
 
 
 var gun_k := 0
@@ -1831,7 +2772,7 @@ func tap_test() -> void:
 				if not ok: bad += 1
 				print("TAP %-6s %s held %3d ticks: went %.3f m, biggest single step %.1f mm (walking allows %.1f)  %s" % [spot[0], k[1], hold, went, worst * 1000.0, cap * 1000.0, "ok" if ok else "FAIL"])
 	print("TAP: %s" % ("ALL GOOD" if bad == 0 else "%d FAILURES" % bad))
-	get_tree().quit()
+	leave()
 
 
 ## F12 and Shift+F12, pressed as keys: two pictures on disk, the second
@@ -1869,7 +2810,7 @@ func shot_test() -> void:
 	print("SHOT files on disk: %d" % DirAccess.get_files_at(dir).size())
 	if DirAccess.get_files_at(dir).size() != 4: bad += 1
 	print("SHOT: %s" % ("ALL GOOD" if bad == 0 else "%d FAILURES" % bad))
-	get_tree().quit()
+	leave()
 
 
 ## Every door leaf against its frame: the gap each side and at the head, and
@@ -1929,7 +2870,7 @@ func doors_test() -> void:
 			aim(d.global_position - side * (d.width * 0.5) + Vector3(0, 1.3, 0)); await secs(1.2); await snap("door_%s_open" % d.kind)
 			d.target = 0.0; await secs(1.0)
 	print("DOORS: %s" % ("ALL FIT" if bad == 0 else "%d DO NOT FIT" % bad))
-	get_tree().quit()
+	leave()
 
 
 ## How smoke lies in each room: soot at five heights, floor to ceiling, as the
@@ -1981,7 +2922,7 @@ func layer_test() -> void:
 				aim(Vector3(at.x, player.global_position.y + float(a.get("lookh", 1.5)), at.z))
 			await secs(0.5); await snap("layer_%s_%d" % [v, k])
 		await secs(float(a.get("every", 20)))
-	get_tree().quit()
+	leave()
 
 
 ## Frame time in a smoky room with nothing else going on: no vsync, no readbacks
@@ -2021,4 +2962,127 @@ func perf_test() -> void:
 		var vr0 := get_viewport().get_viewport_rid()
 		print("     script %.1f ms, physics %.1f ms, draw on the processor %.1f ms, draw on the graphics card %.1f ms, fire sim advanced %.1f s in 4 s" % [Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, RenderingServer.viewport_get_measured_render_time_cpu(vr0), RenderingServer.viewport_get_measured_render_time_gpu(vr0), sim._time - s0])
 		if a.has("pics"): await snap("perf_" + v)
-	get_tree().quit()
+	leave()
+
+
+## Does every straight piece of the line lie on open floor? Flights are let off:
+## the line climbs those along the nosings.
+func _line_sound() -> int:
+	var bad := 0
+	var t: PackedVector3Array = player.hose.trail.duplicate()
+	t.append(player.global_position + Vector3(0, 0.045, 0))
+	var space := get_world_3d().direct_space_state
+	for i in range(2, t.size()):
+		if absf(t[i].y - t[i - 1].y) > 0.25: continue
+		var q := PhysicsRayQueryParameters3D.create(t[i - 1] + Vector3(0, 0.35, 0), t[i] + Vector3(0, 0.35, 0), 1)
+		var hit := space.intersect_ray(q)
+		if not hit.is_empty():
+			bad += 1
+			print("  PULL piece %d of %d goes through %s at %s" % [i, t.size() - 1, hit.collider.name, hit.position])
+	return bad
+
+
+## Hauling the slack in. Walk a long way round through the house, pull, and the
+## line must be shorter, must not cross a wall or a shut door, must not be
+## shorter than a straight line allows, and must still follow you afterwards.
+func pull_test() -> void:
+	while state != "menu": await frames(1)
+	await start(int(a.mission)); _go(); await secs(1.5)
+	sim.set_process(false)
+	hold_open = true
+	var keep := func() -> void:
+		player.hp = 1.0; player.air = 1.0; player.burns = 0.0; player.cohb = 0.0; player.heat = 0.0
+	var fails := 0
+	var front: Door = null
+	for d in house.doors:
+		if d.kind == "exterior" and (front == null or d.global_position.z > front.global_position.z): front = d
+	for d in house.doors:
+		d.locked = false
+		d.set_open(1.0, player.global_position)
+	await secs(1.2)
+	var hose: HoseLine = player.hose
+	print("PULL %s  line %.1f m out of %d at the engine" % [mission.name, hose.length, int(hose.max_len)])
+	# hauling with nothing to haul says so and changes nothing
+	var l0: float = hose.length
+	await key_tap(KEY_H); await secs(0.2)
+	if absf(hose.length - l0) > 0.3:
+		fails += 1
+		print("  PULL at the engine changed the line from %.1f to %.1f m" % [l0, hose.length])
+	var dc: Vector3 = front.global_position
+	var good: bool = await walk_to(Vector3(dc.x, 0.05, dc.z + 1.6), "to the front step", 0.5)
+	if good: good = await walk_to(Vector3(dc.x, 0.05, dc.z - 1.1), "through the front door", 0.4)
+	# the long way round: every room on the ground floor, furthest first
+	var here := 0
+	var order: Array = []
+	for r in house.rooms:
+		if int(r.floor) == 0: order.append(r)
+	order.sort_custom(func(x, y): return x.rect.get_center().distance_to(Vector2(dc.x - house.origin.x, dc.z - house.origin.z)) > y.rect.get_center().distance_to(Vector2(dc.x - house.origin.x, dc.z - house.origin.z)))
+	for r in order.slice(0, int(a.get("rooms", 3))):
+		keep.call()
+		if not good: break
+		# the middle of a room is often a table: go to the nearest floor you can stand on
+		var mid: Vector3 = house.room_point(r.name, 0.5, 0.5, 0.05)
+		var lay: int = 1 << house.below
+		var way := NavigationServer3D.map_get_path(get_world_3d().navigation_map, player.global_position, mid, true, lay)
+		if way.size() > 1: mid = Vector3(way[way.size() - 1].x, 0.05, way[way.size() - 1].z)
+		good = await nav_to(mid, "into the " + str(r.name))
+	# and upstairs, when there is one, to the far room at the top
+	if good and house.floors > 1 and not a.has("flat"):
+		for sN in range(1, house.floors):
+			keep.call()
+			var f: Array = house.flights[sN - 1 + house.below]
+			if not await nav_to(f[0], "to the foot of flight %d" % sN): good = false; break
+			if not await walk_to(f[1], "up flight %d" % sN, 0.5): good = false; break
+		if good: good = await nav_to(_room_on(house.floors - 1), "to the far room at the top")
+	await key_hold(KEY_W, false)
+	await secs(0.3)
+	if not good:
+		print("PULL: could not walk the house, nothing tested")
+		leave(); return
+	var before: float = hose.length
+	var crow: float = hose.start.distance_to(player.global_position)
+	var cross0 := _line_sound()
+	hud.visible = true
+	aim(hose.trail[maxi(hose.trail.size() - 8, 0)] + Vector3(0, 0.2, 0)); await secs(0.3); await snap("pull_before")
+	await key_tap(KEY_H)
+	await secs(0.35); await snap("pull_during")
+	await secs(0.9)
+	var after: float = hose.length
+	aim(hose.trail[maxi(hose.trail.size() - 3, 0)] + Vector3(0, 0.2, 0)); await secs(0.3); await snap("pull_after")
+	var cross1 := _line_sound()
+	print("  walked the long way: %.1f m out, %.1f m as the crow flies, %d pieces through something before the pull" % [before, crow, cross0])
+	print("  hauled in: %.1f m out, %.1f m taken up, %d pieces through something" % [after, before - after, cross1])
+	if after > before - 1.0:
+		fails += 1
+		print("  PULL took up less than a metre after a long way round")
+	if after < crow - 0.5:
+		fails += 1
+		print("  PULL left the line shorter than a straight line to the engine")
+	if cross1 > 0: fails += 1
+	# a second haul has nothing left to take
+	await key_tap(KEY_H); await secs(1.0)
+	if hose.length < after - 0.5:
+		fails += 1
+		print("  PULL a second haul took up another %.1f m" % (after - hose.length))
+	# it still pays out behind you
+	var p0: Vector3 = player.global_position
+	player.yaw += PI
+	await key_hold(KEY_W, true); await secs(0.9); await key_hold(KEY_W, false); await secs(0.2)
+	var moved: float = p0.distance_to(player.global_position)
+	print("  walked on %.1f m: line %.1f m out, %d pieces through something" % [moved, hose.length, _line_sound()])
+	if moved > 0.5 and absf(hose.length - after) < 0.1:
+		fails += 1
+		print("  PULL the line stopped following")
+	if _line_sound() > 0: fails += 1
+	# the gamepad: held, View hauls; tapped, it puts the line down
+	var had: bool = player.nozzle_owner >= 0 or player.slung
+	await btn(JOY_BUTTON_BACK, 0.6); await secs(0.3)
+	if had and not (player.nozzle_owner >= 0 or player.slung):
+		fails += 1
+		print("  PULL holding View put the line down instead of hauling")
+	await btn(JOY_BUTTON_BACK); await secs(0.5)
+	if had and (player.nozzle_owner >= 0 or player.slung):
+		fails += 1
+		print("  PULL a tap on View did not put the line down")
+	print("PULL: ALL GOOD" if fails == 0 else "PULL: %d WRONG" % fails)
+	leave()

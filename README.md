@@ -25,12 +25,14 @@ It needs a graphics card or chip with Vulkan. A gamepad is picked up as soon as 
 | Nozzle, one click at a time | D-pad up / down (hold to sweep) | Q / R, or wheel |
 | Squeeze open to fog | Hold LT (springs back) | — |
 | Snap: straight ↔ last fog | X | Right button |
-| Radio the crew | Click right stick | Tab |
+| Radio the crew and the pump | Click right stick, then one button | Space, then one key (1 2 3 4, Q R, E X F) |
 | Tools | LB / RB, or D-pad | 1, 2, 3 |
 | Doors, people, hydrant, gas | A | E |
 | Crouch | B | C or Ctrl |
 | Helmet lamp | Y | F |
 | Put the line down | View | G |
+| Haul the slack in (shortest way back to you) | — | H |
+| Ladder: have it pitched, then climb | Radio card, then A at its foot | Space then V, then E at its foot; W / S to climb |
 | Take a picture | — | F12 (with Shift, without the gauges) |
 | Pause | Menu | Esc |
 
@@ -48,6 +50,17 @@ Not every call is the same job. Some are a fire in an empty house and the buildi
 If you do not get on top of it, the building keeps going. Watch the thin bar at the bottom of the gauges: when it fills, the whole place is alight, the evacuation tones go, and you have thirty seconds to be outside — carrying someone or not. How long that takes is set per call.
 
 The worst calls are not house fires you can walk into with one line. Fuel burning across a garage floor, which water only spreads and foam shuts. A top floor gone and fire through the roof, which is what the gun on the engine is for. Solvent drums alight in a cellar with one way down. A terrace burning on two floors with the row either side of it. Dispatch will not send a department that does not carry what the job needs.
+
+### Not only houses
+A car alight on a drive with its nose against the garage door: tyres go one at a time, then the struts on the bonnet and the boot, and the house is the thing you are really there to save. Two cars met in the road, fuel running under both and people lying where they got to: that is a foam job, and the people come first. An electric car on charge in a garage: water over the top does nothing for the battery, which keeps venting and relighting whatever you have just put out until you get the line low under the sill and keep it there.
+
+A primary school on two floors with a corridor of classrooms each side, a cottage hospital where the people you are looking for are in bed and cannot help you — and where the oxygen store is two doors from the kitchen — and a shopping arcade with open shopfronts onto one long concourse, so that smoke from any one shop is in all of them. These are bigger than any house, the search takes longer than your air likes, and they are where the second firefighter, the ladder and the gun earn their keep.
+
+### Ladders
+A career department carries a ground ladder and a regional service brings the turntable. Ask for it on the radio and your partner pitches it to the window you are looking at; climb it, clear the glass and go in — or carry someone out that way when the stairs are gone.
+
+### The line
+The attack line is a real length of hose laid where you have walked, and it runs out. The gauges show how much is off the bed, such as 45 of 60 metres. If you have wandered through three rooms and come up short, haul the slack in and it takes the shortest way back to you.
 
 ### The houses
 Bungalows, two-storey houses, a narrow three-storey terrace with low ceilings and two flights of stairs, and a house with a cellar, where the fire is below you and everything it makes comes up the only way out. Some are tidy; some are packed with bagged clothes, newspaper stacked to the hip and plastic tubs in every doorway, which is both more fuel and less room to work.

@@ -66,3 +66,4 @@ void main() {
 	imageStore(W0, c, w);
 	imageStore(B0, c, imageLoad(B1, c));
 }
+

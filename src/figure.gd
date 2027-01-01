@@ -1,109 +1,167 @@
 class_name Figure
 extends Node3D
-## Jointed placeholder person. Origin at the feet, facing +Z.
+## A person: a modelled, weighted body on a small skeleton. Origin at the feet, facing +Z.
+## The joints in `parts` are what the poses and the walk turn; the skeleton copies them.
+
+const BONES := ["hip", "head", "armL", "foreL", "armR", "foreR", "legL", "shinL", "legR", "shinR"]
+## What the crew wear in each era: helmet, shell, cylinder.
+const GEAR := [
+	[Color(0.035, 0.035, 0.04), Color(0.075, 0.075, 0.085), Color(0.5, 0.5, 0.52)],
+	[Color(0.62, 0.05, 0.03), Color(0.62, 0.47, 0.24), Color(0.75, 0.62, 0.12)],
+	[Color(0.78, 0.66, 0.08), Color(0.2, 0.17, 0.1), Color(0.08, 0.08, 0.09)]]
+static var gear := 1               # which of those the department is in
+static var _cache := {}            # model name -> [mesh, bone parents, bone places]
 
 var parts := {}
 var mat: ShaderMaterial
 var phase := randf() * TAU
-var mode := "idle"   # idle, walk, wave, pump, lie, carried, kneel, sit
+var mode := "idle"   # idle, walk, wave, pump, lie, carried, kneel, sit, cross
 var scale_k := 1.0
+var model := ""
+var skel: Skeleton3D
+var body: MeshInstance3D
+var _hip_y := 0.92
 
 
-static func make(kind: String, sd := 0, child := false) -> Figure:
+static func make(kind: String, sd := 0, child := false, who := "") -> Figure:
 	var f := Figure.new()
 	f.scale_k = 0.68 if child else 1.0
-	f._build(kind, sd)
+	f._build(kind, sd, child, who)
 	f.scale = Vector3.ONE * f.scale_k
 	return f
 
 
-func _joint(n: String, parent: Node3D, p: Vector3) -> Node3D:
-	var j := Node3D.new()
-	j.name = n
-	j.position = p
-	parent.add_child(j)
-	parts[n] = j
-	return j
+## Which body somebody gets, from what the call sheet says about them.
+static func cast(who: String, child: bool, sd: int) -> String:
+	var w := who.to_lower()
+	if child:
+		for k: String in ["girl", "sister", "daughter"]:
+			if w.contains(k): return "girl"
+		for k: String in ["boy", "son", "brother"]:
+			if w.contains(k): return "boy"
+		return "girl" if sd % 2 == 0 else "boy"
+	for k: String in ["grandmother", "old woman", "elderly woman"]:
+		if w.contains(k): return "oldwoman"
+	for k: String in ["grandfather", "old man", "elderly", "her father"]:
+		if w.contains(k): return "oldman"
+	for k: String in ["mechanic", "apprentice", "restorer", "homeowner"]:
+		if w.contains(k): return "worker"
+	for k: String in ["nurse", "teenager"]:
+		if w.contains(k): return "casual"
+	for k: String in ["mother", "aunt", "woman", "daughter", "wife"]:
+		if w.contains(k): return "woman"
+	for k: String in ["father", "man", "lodger", "husband"]:
+		if w.contains(k): return "man"
+	return ["man", "woman", "worker", "casual"][sd % 4]
 
 
-func _skin(b: MeshBatch, j: Node3D) -> void:
-	var mi := b.instance(mat)
-	j.add_child(mi)
+static func _load(name: String) -> Array:
+	if _cache.has(name): return _cache[name]
+	var f := FileAccess.open("res://models/%s.skin3" % name, FileAccess.READ)
+	var nv := f.get_32()
+	var ni := f.get_32()
+	var nb := f.get_32()
+	var par := PackedInt32Array()
+	var at := PackedVector3Array()
+	for i in nb:
+		var q := f.get_32()
+		par.append(-1 if q > 0x7fffffff else q)
+		at.append(Vector3(f.get_float(), f.get_float(), f.get_float()))
+	var raw := f.get_32()
+	var z := f.get_32()
+	var d := f.get_buffer(z).decompress(raw, FileAccess.COMPRESSION_DEFLATE)
+	var o := 0
+	var a := []
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = d.slice(o, o + nv * 12).to_vector3_array(); o += nv * 12
+	a[Mesh.ARRAY_NORMAL] = d.slice(o, o + nv * 12).to_vector3_array(); o += nv * 12
+	a[Mesh.ARRAY_COLOR] = d.slice(o, o + nv * 16).to_color_array(); o += nv * 16
+	a[Mesh.ARRAY_TEX_UV] = d.slice(o, o + nv * 8).to_vector2_array(); o += nv * 8
+	a[Mesh.ARRAY_TEX_UV2] = d.slice(o, o + nv * 8).to_vector2_array(); o += nv * 8
+	a[Mesh.ARRAY_CUSTOM0] = d.slice(o, o + nv * 16).to_float32_array(); o += nv * 16
+	a[Mesh.ARRAY_BONES] = d.slice(o, o + nv * 16).to_int32_array(); o += nv * 16
+	a[Mesh.ARRAY_WEIGHTS] = d.slice(o, o + nv * 16).to_float32_array(); o += nv * 16
+	a[Mesh.ARRAY_INDEX] = d.slice(o, o + ni * 4).to_int32_array()
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	_cache[name] = [m, par, at]
+	return _cache[name]
 
 
-func _build(kind: String, sd: int) -> void:
+func _build(kind: String, sd: int, child: bool, who: String) -> void:
 	var r := RandomNumberGenerator.new()
 	r.seed = sd * 7919 + 13
 	mat = Looks.body(34.0)
+	mat.set_shader_parameter("skinned", true)
 	var skin: Color = [Color(0.78, 0.56, 0.43), Color(0.45, 0.28, 0.19), Color(0.66, 0.45, 0.32), Color(0.3, 0.18, 0.12)][r.randi() % 4]
-	var hair: Color = [Color(0.08, 0.05, 0.03), Color(0.25, 0.14, 0.07), Color(0.45, 0.33, 0.18), Color(0.35, 0.34, 0.33)][r.randi() % 4]
-	var top := Color.from_hsv(r.randf(), 0.35, 0.45)
+	var hair: Color = [Color(0.08, 0.05, 0.03), Color(0.25, 0.14, 0.07), Color(0.45, 0.33, 0.18), Color(0.06, 0.05, 0.05)][r.randi() % 4]
+	var hue := r.randf()
+	var top := Color.from_hsv(hue, 0.35, 0.45)
 	var leg := Color.from_hsv(0.6 + r.randf() * 0.1, 0.35, 0.22)
-	var gear := kind == "fire"
-	if gear: top = Color(0.42, 0.33, 0.17); leg = top; skin = Color(0.03, 0.03, 0.03)
-	if kind == "medic": top = Color(0.09, 0.14, 0.24); leg = Color(0.06, 0.07, 0.1)
-	var fat := 1.16 if gear else 1.0
-	var hip := _joint("hip", self, Vector3(0, 0.92, 0))
-	var b := MeshBatch.new()
-	b.use(leg, 6, 0.9).ball(Vector3(0, 0.0, 0), Vector3(0.17, 0.14, 0.13) * fat)
-	b.use(top, 6, 0.9).ball(Vector3(0, 0.18, 0), Vector3(0.17, 0.2, 0.125) * fat)
-	b.ball(Vector3(0, 0.38, 0), Vector3(0.21, 0.19, 0.14) * fat)
-	b.use(skin, 0, 0.6).cyl(Vector3(0, 0.56, 0), 0.055, 0.12, 12)
-	if gear:
-		b.use(Color(0.85, 0.85, 0.3), 15, 0.3)
-		for y in [0.08, 0.36]: b.cyl(Vector3(0, y, 0), 0.215 if y > 0.2 else 0.2, 0.05, 20, -1.0, false)
-		b.use(Color(0.55, 0.5, 0.1), 0, 0.35, 0.2).tube(Vector3(0, 0.05, -0.23), Vector3(0, 0.45, -0.23), 0.075, 0.07, 14)
-	if kind == "medic":
-		b.use(Color(0.8, 0.85, 0.2), 15, 0.3)
-		for y in [0.2, 0.34]: b.cyl(Vector3(0, y, 0), 0.2, 0.045, 20, -1.0, false)
-	_skin(b, hip)
-	var head := _joint("head", hip, Vector3(0, 0.62, 0))
-	b = MeshBatch.new()
-	b.use(skin if not gear else Color(0.5, 0.36, 0.28), 0, 0.55).ball(Vector3(0, 0.11, 0.005), Vector3(0.085, 0.115, 0.1), 18, 12)
-	b.ball(Vector3(0, 0.1, 0.105), Vector3(0.014, 0.022, 0.02), 8, 6)
-	b.use(Color(0.05, 0.04, 0.04), 0, 0.3)
-	for s in [-1, 1]: b.ball(Vector3(s * 0.033, 0.125, 0.092), Vector3(0.012, 0.009, 0.01), 8, 6)
-	if gear:
-		var hc := Color(0.55, 0.05, 0.03)
-		b.use(hc, 0, 0.35).ball(Vector3(0, 0.18, -0.01), Vector3(0.125, 0.12, 0.145), 20, 10)
-		b.box(Vector3(0, 0.165, -0.03), Vector3(0.29, 0.018, 0.4), 0.008)
-		b.box(Vector3(0, 0.28, -0.01), Vector3(0.025, 0.06, 0.24), 0.01)
-		b.use(Color(0.85, 0.8, 0.3), 15, 0.3).box(Vector3(0, 0.215, 0.13), Vector3(0.08, 0.075, 0.01), 0.004)
-	else:
-		b.use(hair, 0, 0.9).ball(Vector3(0, 0.155, -0.018), Vector3(0.093, 0.09, 0.1), 16, 10)
-		if r.randf() < 0.5: b.ball(Vector3(0, 0.06, -0.06), Vector3(0.085, 0.15, 0.06), 12, 8)
-	_skin(b, head)
-	for s in [-1, 1]:
-		var tag := "L" if s < 0 else "R"
-		var sh := _joint("arm" + tag, hip, Vector3(s * 0.215 * fat, 0.46, 0))
-		b = MeshBatch.new()
-		b.use(top, 6, 0.9).ball(Vector3.ZERO, Vector3.ONE * 0.068 * fat, 10, 8)
-		b.tube(Vector3.ZERO, Vector3(s * 0.02, -0.28, 0), 0.06 * fat, 0.048 * fat, 12)
-		_skin(b, sh)
-		var el := _joint("fore" + tag, sh, Vector3(s * 0.02, -0.28, 0))
-		b = MeshBatch.new()
-		b.use(top if gear or kind == "medic" else skin, 6 if gear else 0, 0.8).ball(Vector3.ZERO, Vector3.ONE * 0.05 * fat, 10, 8)
-		b.tube(Vector3.ZERO, Vector3(0, -0.24, 0), 0.047 * fat, 0.036 * fat, 12)
-		if gear: b.use(Color(0.85, 0.85, 0.3), 15, 0.3).cyl(Vector3(0, -0.2, 0), 0.052, 0.04, 14, -1.0, false)
-		b.use(skin if not gear else Color(0.35, 0.22, 0.1), 0, 0.7).ball(Vector3(0, -0.3, 0.01), Vector3(0.035, 0.075, 0.045), 10, 8)
-		_skin(b, el)
-		var th := _joint("leg" + tag, hip, Vector3(s * 0.095, -0.03, 0))
-		b = MeshBatch.new()
-		b.use(leg, 6, 0.9).tube(Vector3.ZERO, Vector3(0, -0.42, 0), 0.085 * fat, 0.062 * fat, 12)
-		_skin(b, th)
-		var kn := _joint("shin" + tag, th, Vector3(0, -0.42, 0))
-		b = MeshBatch.new()
-		b.use(leg, 6, 0.9).ball(Vector3.ZERO, Vector3.ONE * 0.063 * fat, 10, 8)
-		b.tube(Vector3.ZERO, Vector3(0, -0.38, 0), 0.06 * fat, 0.046 * fat, 12)
-		if gear: b.use(Color(0.85, 0.85, 0.3), 15, 0.3).cyl(Vector3(0, -0.28, 0), 0.062, 0.05, 14, -1.0, false)
-		b.use(Color(0.04, 0.035, 0.03), 0, 0.6).box(Vector3(0, -0.425, 0.045), Vector3(0.1, 0.085, 0.27), 0.035)
-		_skin(b, kn)
+	var tints := [top, leg, skin, hair]
+	match kind:
+		"fire":
+			model = "firefighter"
+			var g: Array = GEAR[clampi(gear, 0, 2)]
+			tints = [g[0], g[1], g[2], Color.WHITE]
+		"medic":
+			model = "medic"
+			tints = [Color(0.1, 0.17, 0.12), Color(0.07, 0.11, 0.09), skin, hair]
+		"out":
+			model = ["neighbour", "casual"][sd % 2]
+			tints = [Color.from_hsv(hue, 0.3, 0.5), Color(0.12, 0.15, 0.24), skin, hair]
+		_:
+			model = cast(who, child, sd)
+			if model in ["oldman", "oldwoman"]:
+				hair = [Color(0.72, 0.72, 0.72), Color(0.5, 0.5, 0.5), Color(0.82, 0.8, 0.76)][r.randi() % 3]
+				top = Color.from_hsv(hue, 0.18, 0.5)
+				leg = Color.from_hsv(0.08 + r.randf() * 0.06, 0.35, 0.3)
+			elif model == "worker":
+				top = [Color(0.12, 0.17, 0.3), Color(0.2, 0.24, 0.16), Color(0.3, 0.22, 0.14)][r.randi() % 3]
+				leg = top
+			elif model in ["man", "woman", "boy", "girl"]:      # night clothes: the bottoms go with the top
+				top = Color.from_hsv(hue, 0.3, 0.6 if child else 0.5)
+				leg = Color.from_hsv(hue, 0.34, 0.36)
+			tints = [top, leg, skin, hair]
+	for i in 4: mat.set_shader_parameter("tint%d" % (i + 1), Vector3(tints[i].r, tints[i].g, tints[i].b))
+	var d := _load(model)
+	var par: PackedInt32Array = d[1]
+	var at: PackedVector3Array = d[2]
+	skel = Skeleton3D.new()
+	add_child(skel)
+	for i in BONES.size():
+		var local := at[i] - (at[par[i]] if par[i] >= 0 else Vector3.ZERO)
+		skel.add_bone(BONES[i])
+		if par[i] >= 0: skel.set_bone_parent(i, par[i])
+		skel.set_bone_rest(i, Transform3D(Basis(), local))
+		var j := Node3D.new()
+		j.name = BONES[i]
+		j.position = local
+		(parts[BONES[par[i]]] as Node3D if par[i] >= 0 else self).add_child(j)
+		parts[BONES[i]] = j
+	skel.reset_bone_poses()
+	_hip_y = at[0].y
+	body = MeshInstance3D.new()
+	body.mesh = d[0]
+	body.material_override = mat
+	body.extra_cull_margin = 1.0
+	skel.add_child(body)
+	body.skin = skel.create_skin_from_rest_transforms()
+	body.skeleton = NodePath("..")
 	set_pose(mode)
+
+
+## The skeleton takes up whatever the joints have been turned to.
+func _sync() -> void:
+	for i in BONES.size():
+		var j: Node3D = parts[BONES[i]]
+		skel.set_bone_pose_position(i, j.position)
+		skel.set_bone_pose_rotation(i, j.quaternion)
 
 
 func set_pose(m: String) -> void:
 	mode = m
-	for k in parts: parts[k].rotation = Vector3.ZERO
+	for k: String in parts: (parts[k] as Node3D).rotation = Vector3.ZERO
 	parts.hip.position = Vector3(0, 0.92, 0)
 	parts.armL.rotation.z = -0.12
 	parts.armR.rotation.z = 0.12
@@ -158,6 +216,7 @@ func set_pose(m: String) -> void:
 			parts.hip.rotation.x = 0.35
 			parts.armL.rotation.x = -1.0
 			parts.armR.rotation.x = -1.1
+	_sync()
 
 
 func _process(dt: float) -> void:
@@ -166,6 +225,7 @@ func _process(dt: float) -> void:
 	var br := sin(phase * 1.6)
 	if mode == "lie":
 		parts.head.rotation.x = 0.05 * br
+		_sync()
 		return
 	parts.head.rotation.y = 0.35 * sin(phase * 0.37) + 0.1 * sin(phase * 1.1)
 	parts.hip.rotation.z = 0.015 * sin(phase * 0.7)
@@ -190,3 +250,4 @@ func _process(dt: float) -> void:
 			parts.foreL.rotation.x = -0.5 - 0.2 * s
 			parts.foreR.rotation.x = -0.5 + 0.2 * s
 			parts.hip.position.y = 0.92 - 0.012 * absf(c)
+	_sync()

@@ -42,3 +42,4 @@ void main() {
 	v *= smoothstep(vec3(0.0), vec3(0.004), f.xyz);
 	imageStore(V1, c, vec4(v, 0.0));
 }
+

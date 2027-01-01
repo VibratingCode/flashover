@@ -83,3 +83,4 @@ void main() {
 	atomicAdd(blk.v[bi + 6u], uint(a.w * 1000.0));
 	atomicAdd(blk.v[bi + 7u], uint(w.x * 1000.0) | (uint(w.w * 1000.0) << 16)); // steam low, carbon monoxide high
 }
+

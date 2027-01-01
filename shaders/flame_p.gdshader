@@ -8,6 +8,7 @@ uniform int spread = 160;       // below this many burning cells some particles 
 uniform bool embers = false;
 uniform bool seat = false;      // only the burning things themselves: a joined-up body of flame at the origin
 global uniform vec3 sim_o;
+global uniform vec3 sim_s;
 float r(inout uint s) { s = s * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return float((w >> 22u) ^ w) / 4294967295.0; }
 void start() {
 	uint s = NUMBER ^ RANDOM_SEED;
@@ -31,13 +32,13 @@ void start() {
 void process() {
 	CUSTOM.x += DELTA / LIFETIME;
 	vec3 p = TRANSFORM[3].xyz;
-	if (!embers) CUSTOM.x += DELTA * 1.6 * clamp(texture(surf_tex, (p - sim_o) / vec3(18.0, 7.0, 14.0)).b * 2.0, 0.0, 1.0); // water beats it down
+	if (!embers) CUSTOM.x += DELTA * 1.6 * clamp(texture(surf_tex, (p - sim_o) / sim_s).b * 2.0, 0.0, 1.0); // water beats it down
 	if (embers) {
 		float t = TIME * 2.3 + CUSTOM.z * 40.0;
 		VELOCITY += vec3(sin(t + p.y * 3.0), 0.25, cos(t * 1.3 + p.x * 2.0)) * DELTA * 1.6;
 	}
 	ivec3 c = ivec3(floor((p + vec3(0.0, 0.22, 0.0) - sim_o) / vec3(0.5, 0.25, 0.5)));
-	if (all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, ivec3(36, 27, 28)))) {
+	if (all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, ivec3(sim_s / vec3(0.5, 0.25, 0.5) + 0.5) - ivec3(0, 1, 0)))) {
 		float up = texelFetch(face_tex, c + ivec3(0, 1, 0), 0).g;
 		int own = int(floor(p.y / 0.25));
 		if (c.y > own) up = min(up, texelFetch(face_tex, c, 0).g); // already close enough to touch it

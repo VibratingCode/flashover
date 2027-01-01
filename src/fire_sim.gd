@@ -3,12 +3,15 @@ extends Node
 ## GPU fire dynamics on a compact grid (0.5 x 0.25 x 0.5 m cells) sized for a standalone headset.
 ## Each step is split over three frames, so 24 steps a second cost a thin slice of a 72 Hz frame.
 
-const N := Vector3i(36, 28, 28)
+## How many cells. A house fits the first size; a school or a shopping arcade
+## asks for more with resize(). Static, so that idx() can stay a plain function.
+const BASE_N := Vector3i(36, 28, 28)
+static var N := BASE_N
 const HS := Vector3(0.5, 0.25, 0.5)
 const H := 0.25 # authoring unit for floor plans; two units per cell across, one per cell up
 const ORIGIN := Vector3(-9.0, 0.0, -7.0)
-const SIZE := Vector3(18.0, 7.0, 14.0)
-const BN := Vector3i(18, 14, 14)
+static var SIZE := Vector3(18.0, 7.0, 14.0)
+static var BN := Vector3i(18, 14, 14)
 const BSIZE := Vector3(1.0, 0.5, 1.0)
 const DT := 1.0 / 24.0
 const PASSES := ["react", "force", "rhs", "pressure", "project", "advect", "light", "output"]
@@ -61,6 +64,8 @@ var _out_acc := 0.0
 var _pending := false
 var _epoch := 0
 var org := ORIGIN  # the grid's corner; drops below the street when a house has a basement
+var base := ORIGIN # the corner before anything is dug
+var _old: Array = [] # [frames left, rids]: what the last size used, freed once nothing can still be reading it
 var dug := 0       # how many cells of that drop are earth rather than sky
 
 var blocks := PackedInt32Array()
@@ -77,6 +82,7 @@ var plume_count := 0
 var clusters: Array = [] # [Vector3 centre, float strength]
 var stamp := 0
 signal updated
+signal watered(p: Vector3, kg: float)   # water (or foam) landing somewhere, for whatever keeps its own count of it
 
 
 func _ready() -> void:
@@ -84,12 +90,41 @@ func _ready() -> void:
 	if rd == null:
 		push_error("Fire simulation needs the Forward+ renderer (Vulkan or D3D12).")
 		return
+	N = BASE_N
+	_size()
+	_make()
+	ready_ok = true
+
+
+func _size() -> void:
+	SIZE = Vector3(N) * HS
+	BN = N / 2
 	blocks.resize(BN.x * BN.y * BN.z * 8)
+	blocks.fill(0)
 	faces.resize(N.x * N.y * N.z * 4)
 	mats.resize(N.x * N.y * N.z * 4)
 	emit_map.resize(N.x * N.y * N.z * 4)
-	_make()
-	ready_ok = true
+
+
+## A grid of another size, or in another place. `n` in cells: multiples of
+## four, because the work is dealt out in fours. Everything in it starts cold
+## and empty; lay the building out again afterwards.
+func resize(n: Vector3i, corner: Vector3) -> void:
+	base = corner
+	org = base - Vector3(0.0, dug * HS.y, 0.0)
+	n = Vector3i(maxi(n.x / 4, 2), maxi(n.y / 4, 2), maxi(n.z / 4, 2)) * 4
+	if n == N or rd == null: return
+	_epoch += 1
+	var gone: Array = []
+	for k in sets: gone.append(sets[k][1])
+	for k in tex: gone.append(tex[k])
+	gone.append(blk_buf)
+	_old.append([90, gone])
+	sets.clear()
+	tex.clear()
+	N = n
+	_size()
+	_make_grid()
 
 
 func _tex3(fmt: int, linear := false) -> RID:
@@ -117,6 +152,22 @@ func _tex2() -> RID:
 
 
 func _make() -> void:
+	dep_buf = rd.storage_buffer_create(128 * 32)
+	fan_buf = rd.storage_buffer_create(8 * 32)
+	hdr_buf = rd.storage_buffer_create(32 * 4)
+	var ss := RDSamplerState.new()
+	ss.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+	ss.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+	sampler = rd.sampler_create(ss)
+	for p in PASSES:
+		var file: RDShaderFile = load("res://sim/%s.glsl" % p)
+		shaders[p] = rd.shader_create_from_spirv(file.get_spirv())
+		pipes[p] = rd.compute_pipeline_create(shaders[p])
+	_make_grid()
+
+
+## Everything whose size is the grid's.
+func _make_grid() -> void:
 	var f32 := RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT
 	var f16 := RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
 	var r32 := RenderingDevice.DATA_FORMAT_R32_SFLOAT
@@ -128,18 +179,7 @@ func _make() -> void:
 	for k in ["M", "FACE", "EMIT"]: tex[k] = _tex3(r8)
 	tex["LIST"] = _tex2()
 	tex["PLUME"] = _tex2()
-	dep_buf = rd.storage_buffer_create(128 * 32)
-	fan_buf = rd.storage_buffer_create(8 * 32)
-	hdr_buf = rd.storage_buffer_create(32 * 4)
 	blk_buf = rd.storage_buffer_create(blocks.size() * 4)
-	var ss := RDSamplerState.new()
-	ss.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
-	ss.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
-	sampler = rd.sampler_create(ss)
-	for p in PASSES:
-		var file: RDShaderFile = load("res://sim/%s.glsl" % p)
-		shaders[p] = rd.shader_create_from_spirv(file.get_spirv())
-		pipes[p] = rd.compute_pipeline_create(shaders[p])
 	_bind("react", "react", ["A0", "A1", "B0", "B1", "W0", "W1", "L0", "M", "FACE", "DIV", dep_buf])
 	_bind("force", "force", ["@V0", "V1", "A1", "FACE", fan_buf])
 	_bind("rhs", "rhs", ["V1", "DIV", "RHS", "FACE"])
@@ -212,7 +252,7 @@ static func has(c: Vector3i) -> bool:
 ## `d` metres, in whole cells. Everything below grade starts as packed earth.
 func set_dig(d: float) -> void:
 	dug = int(round(d * 4.0))
-	org = ORIGIN - Vector3(0.0, dug * HS.y, 0.0)
+	org = base - Vector3(0.0, dug * HS.y, 0.0)
 
 
 ## Clear authoring data: everything open and outdoors, solid ground.
@@ -365,6 +405,7 @@ func commit_layout() -> void:
 
 ## Water, gas cooling, heat or blast applied at a point. Values are rates; `secs` is how long this call stands for.
 func deposit(p: Vector3, secs: float, radius: float, water: float, cool := 0.0, heat := 0.0, blast := 0.0, foam := false) -> void:
+	if water > 0.0: watered.emit(p, water * secs)
 	if _ndep >= 128: return
 	var q := p - org
 	var k := secs / DT
@@ -385,6 +426,11 @@ func sample(p: Vector3) -> Dictionary:
 
 
 func _process(delta: float) -> void:
+	if not _old.is_empty():
+		_old[0][0] -= 1
+		if _old[0][0] <= 0:
+			for r: RID in _old[0][1]: rd.free_rid(r)
+			_old.pop_front()
 	if _scan >= 0: _scan_some()
 	if not ready_ok or not running: return
 	_acc = minf(_acc + delta * speed, DT * 1.5 * maxf(1.0, speed))
@@ -459,7 +505,10 @@ func _run_stage() -> void:
 
 func _pc(pad: float) -> PackedByteArray:
 	var b := PackedByteArray()
-	b.resize(48)
+	b.resize(64)
+	b.encode_s32(48, N.x)
+	b.encode_s32(52, N.y)
+	b.encode_s32(56, N.z)
 	b.encode_float(0, DT)
 	b.encode_float(4, _time)
 	b.encode_s32(8, _ndep)

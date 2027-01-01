@@ -2,6 +2,11 @@
 uniform sampler2DArray surf_a : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2DArray surf_n : filter_linear_mipmap, repeat_enable;
 uniform bool local_pattern = false;
+uniform bool skinned = false;    // a person: the pattern stays with the cloth, and four colours are chosen per person
+uniform vec3 tint1 = vec3(1.0);
+uniform vec3 tint2 = vec3(1.0);
+uniform vec3 tint3 = vec3(1.0);
+uniform vec3 tint4 = vec3(1.0);
 uniform float body_temp = 0.0;
 uniform float ground_wet = 0.0;
 uniform float power = 1.0;
@@ -36,6 +41,11 @@ void vertex() {
 	wn = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 	pp = local_pattern ? VERTEX : wp;
 	pn = local_pattern ? NORMAL : wn;
+	if (skinned) {
+		pp = CUSTOM0.xyz;
+		int slot = int(CUSTOM0.w + 0.5);
+		COLOR.rgb *= slot == 1 ? tint1 : (slot == 2 ? tint2 : (slot == 3 ? tint3 : (slot == 4 ? tint4 : vec3(1.0))));
+	}
 	pat = int(UV2.x + 0.5); rgh = UV2.y; mre = UV;
 }
 

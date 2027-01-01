@@ -17,3 +17,4 @@ void main() {
 	v = clamp(v, vec3(-3.6), vec3(3.6)) * smoothstep(vec3(0.0), vec3(0.004), o);
 	imageStore(V0, c, vec4(v, 0.0));
 }
+

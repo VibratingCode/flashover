@@ -182,3 +182,4 @@ void main() {
 	imageStore(W1, c, w);
 	imageStore(DIVT, c, vec4(clamp(divt, -6.0, 14.0)));
 }
+

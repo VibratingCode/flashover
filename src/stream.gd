@@ -12,8 +12,8 @@ const LOSS := 1.4626e-5         # friction in the whole line, bar per (L/min)^2:
 static var k := K
 static var loss := LOSS
 
-static func fit(big: bool) -> void:
-	k = 258.0 if big else K
+static func fit(big: bool, more := 1.0) -> void:
+	k = (258.0 if big else K) * more
 	loss = 6.15e-6 if big else LOSS
 const LATENT := 2500.0          # kJ to warm and boil a kilogram of water
 
