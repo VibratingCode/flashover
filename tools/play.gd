@@ -1237,6 +1237,7 @@ func site_test() -> void:
 		if n.size() < 5: continue
 		player.global_position = h.origin + Vector3(n[0], 0.05, n[1])
 		aim(h.origin + Vector3(n[2], n[3], n[4]))
+		if a.has("clean") and hud: hud.visible = false
 		await secs(0.4)
 		await snap("view_%d" % vi)
 		vi += 1
